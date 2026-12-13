@@ -142,6 +142,34 @@ jobs:
           GITLEAKS_CONFIG: .gitleaks.toml
           GITLEAKS_VERSION: '8.24.3'
           GITLEAKS_ENABLE_SUMMARY: 'true'
+      - name: Surface findings as check annotations
+        if: failure()
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const candidates = [
+            path.join(process.env.GITHUB_WORKSPACE || '.', 'results.sarif'),
+            path.join(process.env.HOME || '', 'results.sarif'),
+          ];
+          const file = candidates.find((candidate) => fs.existsSync(candidate));
+          if (!file) {
+            console.log('No results.sarif report found.');
+            process.exit(0);
+          }
+          const sarif = JSON.parse(fs.readFileSync(file, 'utf8'));
+          for (const run of sarif.runs || []) {
+            for (const result of run.results || []) {
+              const loc = (result.locations?.[0]?.physicalLocation) || {};
+              const uri = loc.artifactLocation?.uri || '';
+              const line = loc.region?.startLine || 1;
+              const text = (result.message?.text || '').replace(/[\r\n]+/g, ' ');
+              console.log(`::error file=${uri},line=${line},title=${result.ruleId}::${text}`);
+              console.log(`[gitleaks] ${result.ruleId} ${uri}:${line} ${text}`);
+            }
+          }
+          NODE
 
   # Legal / DMCA guard: RAZKA must never ship original game data, DRM containers
   # or proprietary GPU SDK binaries (runtimes are fetched by get-runtimes.ps1).
