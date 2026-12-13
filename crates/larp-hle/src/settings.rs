@@ -30,7 +30,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use larp_game::hooks::SettingsManager;
-use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
+use larp_game::settings::{
+    BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of,
+};
 
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
@@ -76,8 +78,13 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
-                When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
+            When::Reset
+                if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale)
+                    && !larp_gpu::dlss::live() =>
+            {
+                When::Start(
+                    "none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset",
+                )
             }
             w => w,
         }
@@ -86,8 +93,13 @@ impl Opt {
     fn text(&self, pick: Pick) -> String {
         match pick {
             None if self.def.target == Target::FirstPersonFov => "Game default".to_owned(),
-            Some(i) if self.def.target == Target::FirstPersonFov => format!("{} deg", self.def.choices[i].text),
-            Some(i) if matches!(self.def.target, Target::Upscaler) && self.def.choices[i].text == "off" => {
+            Some(i) if self.def.target == Target::FirstPersonFov => {
+                format!("{} deg", self.def.choices[i].text)
+            }
+            Some(i)
+                if matches!(self.def.target, Target::Upscaler)
+                    && self.def.choices[i].text == "off" =>
+            {
                 "Game Default (TAAU)".to_owned()
             }
             Some(i) => self.def.choices[i].text.to_owned(),
@@ -211,7 +223,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" => Some(1.0),
             "2" => Some(2.0),
             "3" if s.target == Target::Upscaler => Some(3.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
         Target::Sharpening => match text.trim() {
@@ -225,7 +241,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             _ => None,
         },
         // One of the option's own values, by its text.
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::Reflex => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value),
         Target::FrameWarp => larp_gpu::framewarp::Mode::parse(&text).map(|m| f64::from(m as u8)),
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
         // to each frame, 3 two, 4 three.
@@ -234,17 +254,29 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" | "2" => Some(1.0),
             "3" => Some(2.0),
             "4" => Some(3.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         // One of the title's sizes, by its text (`2560x1440`).
-        Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::OutputSize { .. } => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
         Target::TextureDetail | Target::FirstPerson => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => {
             match text.trim().to_ascii_lowercase().as_str() {
@@ -255,9 +287,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         }
         Target::DisplayMode => match text.trim().to_ascii_lowercase().as_str() {
             "windowed" | "window" | "0" => Some(0.0),
-            "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => {
-                Some(1.0)
-            }
+            "borderless"
+            | "borderless-fullscreen"
+            | "borderless_fullscreen"
+            | "fullscreen"
+            | "exclusive"
+            | "1" => Some(1.0),
             _ => None,
         },
         Target::FirstPersonFov => None,
@@ -298,7 +333,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
-        Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
+        Target::FirstPersonFov => {
+            FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed)
+        }
         // Read once, at the first translation; the aim vignette by `apps/larp` through
         // [`screen_effect_kept`].
         Target::ScreenEffect(effect) => {
@@ -316,7 +353,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Hdr => larp_gpu::hdr::ask_hdr(value.is_some_and(|v| v >= 0.5)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
-        Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
+        Target::PanelScale => {
+            larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32)
+        }
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
     }
 }
@@ -518,7 +557,10 @@ pub fn load(path: PathBuf) {
             format!("; fixed by the environment: {}", fixed.join(", "))
         }
     );
-    for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
+    for o in opts
+        .iter()
+        .filter(|o| matches!(o.def.target, Target::OutputSize { .. }))
+    {
         let given = match &o.env {
             Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
             None => "the title's own, its saved setting".to_owned(),
@@ -541,7 +583,10 @@ pub fn load(path: PathBuf) {
 pub fn output_size() -> Option<(u32, u32)> {
     let guard = state();
     let s = guard.as_ref()?;
-    let o = s.opts.iter().find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
+    let o = s
+        .opts
+        .iter()
+        .find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
     o.env.as_ref().map(|(_, v)| size_of(*v))
 }
 
@@ -699,7 +744,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
     unsafe {
         match target {
             Target::Field { at, kind } => Some(read(block, at, kind)),
-            Target::OutputSize { width_at, height_at } => Some(size(
+            Target::OutputSize {
+                width_at,
+                height_at,
+            } => Some(size(
                 read(block, width_at, Kind::U32) as u32,
                 read(block, height_at, Kind::U32) as u32,
             )),
@@ -736,7 +784,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
     unsafe {
         match target {
             Target::Field { at, kind } => write(block, at, kind, v),
-            Target::OutputSize { width_at, height_at } => {
+            Target::OutputSize {
+                width_at,
+                height_at,
+            } => {
                 let (w, h) = size_of(v);
                 write(block, width_at, Kind::U32, f64::from(w));
                 write(block, height_at, Kind::U32, f64::from(h));
@@ -960,7 +1011,8 @@ unsafe fn settle_output(
 
 /// Called once with the run's output size at the first settings apply,
 /// before the title makes its back buffers ([`on_output`]).
-static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> = std::sync::OnceLock::new();
+static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> =
+    std::sync::OnceLock::new();
 
 /// `f` is called once with the run's output size, at the title's first
 /// settings apply: the size whichever way it was chosen (the environment,
@@ -1017,7 +1069,10 @@ fn listed_within(w: u32, h: u32) -> (u32, u32) {
 /// `block` must be the title's settings block, writable.
 unsafe fn ui_layout(block: *mut u8, first: bool) {
     let Some((width_at, height_at)) = SETTINGS.iter().find_map(|d| match d.target {
-        Target::OutputSize { width_at, height_at } => Some((width_at, height_at)),
+        Target::OutputSize {
+            width_at,
+            height_at,
+        } => Some((width_at, height_at)),
         _ => None,
     }) else {
         return;
@@ -1190,17 +1245,28 @@ mod tests {
 
     #[test]
     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {
-        let def = SETTINGS.iter().find(|d| d.target == Target::PanelScale).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::PanelScale)
+            .unwrap();
         assert_eq!(parse(def, "50%"), None);
         assert_eq!(parse(def, "default"), Some(None));
         assert!(file::default_text().contains("panel_scale = default\n"));
         for (text, factor) in [
-            ("120", 1.2), ("120%", 1.2), ("1.2", 1.2), (" 75 % ", 0.75),
-            ("0.75", 0.75), ("200", 2.0), ("2", 2.0), ("200%", 2.0),
+            ("120", 1.2),
+            ("120%", 1.2),
+            ("1.2", 1.2),
+            (" 75 % ", 0.75),
+            ("0.75", 0.75),
+            ("200", 2.0),
+            ("2", 2.0),
+            ("200%", 2.0),
         ] {
             assert_eq!(parse_panel_scale_env(text), Some(factor), "{text}");
         }
-        for text in ["50", "74.99%", "200.01", "0.5", "3", "1.2%", "big", "", "NaN", "inf"] {
+        for text in [
+            "50", "74.99%", "200.01", "0.5", "3", "1.2%", "big", "", "NaN", "inf",
+        ] {
             assert_eq!(parse_panel_scale_env(text), None, "{text}");
         }
     }
@@ -1215,7 +1281,11 @@ mod tests {
         let Ok(case) = std::env::var(CHILD) else {
             for value in ["50", "1.236"] {
                 let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .args([
+                        "--exact",
+                        std::thread::current().name().unwrap(),
+                        "--nocapture",
+                    ])
                     .env(CHILD, value)
                     .env("LARP_PANEL_SCALE", value)
                     .output()
@@ -1238,8 +1308,11 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
-        let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+        let row = SETTINGS
+            .iter()
+            .filter(|s| {
+                s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only()
+            })
             .position(|s| s.target == Target::PanelScale)
             .unwrap();
         press(TOGGLE);
@@ -1250,13 +1323,21 @@ mod tests {
             // An invalid override leaves the saved choice editable.
             assert_eq!(panel_scale(), 75);
             for (label, percent) in [
-                ("100%", 100), ("125%", 125), ("150%", 150), ("200%", 200), ("default", 100), ("75%", 75),
+                ("100%", 100),
+                ("125%", 125),
+                ("150%", 150),
+                ("200%", 200),
+                ("default", 100),
+                ("75%", 75),
             ] {
                 press(CONFIRM);
                 press(RIGHT);
                 press(CONFIRM);
                 assert_eq!(panel_scale(), percent);
-                assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("75%", label));
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    text.replace("75%", label)
+                );
                 assert!(!QUEUED.load(Ordering::Acquire));
             }
         } else {
@@ -1274,7 +1355,10 @@ mod tests {
 
     #[test]
     fn first_person_fov_has_a_native_default_and_whole_degree_choices() {
-        let def = SETTINGS.iter().find(|s| s.key == "first_person_fov").unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|s| s.key == "first_person_fov")
+            .unwrap();
         assert_eq!(def.target, Target::FirstPersonFov);
         assert!(!def.target.in_block());
         assert_eq!(def.when, When::Now);
@@ -1295,8 +1379,19 @@ mod tests {
     fn game_default_is_a_display_label_only_for_the_upscaler() {
         for (key, expected) in [("upscaler", "Game Default (TAAU)"), ("reflex", "off")] {
             let def = SETTINGS.iter().find(|d| d.key == key).unwrap();
-            let i = def.choices.iter().position(|choice| choice.text == "off").unwrap();
-            let opt = Opt { def, wanted: Some(i), running: Some(i), queued: None, title: None, env: None };
+            let i = def
+                .choices
+                .iter()
+                .position(|choice| choice.text == "off")
+                .unwrap();
+            let opt = Opt {
+                def,
+                wanted: Some(i),
+                running: Some(i),
+                queued: None,
+                title: None,
+                env: None,
+            };
             assert_eq!(opt.text(Some(i)), expected);
             assert_eq!(opt.def.choices[i].text, "off");
         }
@@ -1405,11 +1500,16 @@ mod tests {
     fn menu_preserves_unreadable_settings_and_merges_after_recovery() {
         use std::fs;
         let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let root = std::env::temp_dir().join(format!("larp-ini-{}-{unique}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let path = root.join("settings.ini");
-        let def = SETTINGS.iter().find(|s| s.target == Target::FirstPersonFov).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|s| s.target == Target::FirstPersonFov)
+            .unwrap();
         let mut parsed = file::File::parse("");
         for bytes in [b"\xff\xfeh\0d\0r\0".as_slice(), b"h\0d\0r\0", b"; \xe9"] {
             fs::write(&path, bytes).unwrap();
@@ -1422,15 +1522,25 @@ mod tests {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
-            let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
             assert!(save_choice(&path, &mut parsed, def, "85").is_err());
             drop(lock);
             assert_eq!(fs::read_to_string(&path).unwrap(), actual);
         }
         save_choice(&path, &mut parsed, def, "85").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            actual.replace("80", "85")
+        );
         assert!(save(&path, Some(actual), "stale").is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            actual.replace("80", "85")
+        );
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_file(&path).unwrap();
         save(&path, None, actual).unwrap();
@@ -1440,7 +1550,10 @@ mod tests {
 
     #[test]
     fn ray_reconstruction_changes_live_and_saves_from_picture_menu() {
-        let def = SETTINGS.iter().find(|setting| setting.target == Target::RayReconstruction).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|setting| setting.target == Target::RayReconstruction)
+            .unwrap();
         let path = std::env::temp_dir().join(format!("larp-rr-menu-{}.ini", std::process::id()));
         let contents = "[picture]\nray_reconstruction = off\n";
         let off = parse(def, "off").unwrap();
@@ -1448,7 +1561,14 @@ mod tests {
         *state() = Some(State {
             path: path.clone(),
             file: file::File::parse(contents),
-            opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None }],
+            opts: vec![Opt {
+                def,
+                wanted: off,
+                running: off,
+                queued: None,
+                title: None,
+                env: None,
+            }],
             menu: menu::Menu::default(),
             manager: None,
             live: false,
@@ -1466,14 +1586,22 @@ mod tests {
         press(CONFIRM);
         assert!(larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, on);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("ray_reconstruction = on")
+        );
 
         press(CONFIRM);
         press(LEFT);
         press(CONFIRM);
         assert!(!larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, off);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("ray_reconstruction = off")
+        );
 
         press(TOGGLE);
         *state() = None;

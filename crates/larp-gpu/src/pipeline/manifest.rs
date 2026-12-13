@@ -84,8 +84,10 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RR_FRESH_FRAMES",
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
-    "LARP_DRIVER_CACHE_TRIM", "LARP_KEEP_MIN_FREE_MB",
-    "LARP_TILES_AFTER_COPIES", "LARP_COMPILER_GUARD",
+    "LARP_DRIVER_CACHE_TRIM",
+    "LARP_KEEP_MIN_FREE_MB",
+    "LARP_TILES_AFTER_COPIES",
+    "LARP_COMPILER_GUARD",
     "LARP_KEEP_DRAWN_PIPELINES",
     "LARP_KEEP_WORLD_LOAD",
     "LARP_KEPT_MIPS_MB",
@@ -161,7 +163,9 @@ pub(crate) enum Mode {
 }
 
 /// The words `LARP_WARM_MANIFEST` takes.
-const WORDS: [&str; 9] = ["0", "off", "false", "no", "1", "on", "true", "yes", "verify"];
+const WORDS: [&str; 9] = [
+    "0", "off", "false", "no", "1", "on", "true", "yes", "verify",
+];
 
 /// `LARP_WARM_MANIFEST`'s mode: on unless an off word or `verify`; a value
 /// that is none of [`WORDS`] warns and is on.
@@ -255,7 +259,9 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
-    let Some(identity) = identity_now(dir) else { return };
+    let Some(identity) = identity_now(dir) else {
+        return;
+    };
     let path = dir.join(FILE);
     let (entries, found) = match std::fs::read(&path) {
         Ok(bytes) => match decode(&bytes, &identity) {
@@ -269,7 +275,15 @@ pub(crate) fn load() {
         }
     };
     let count = entries.len();
-    let loaded = Loaded { mode, path, identity, state: Mutex::new(State { entries, dirty: false }) };
+    let loaded = Loaded {
+        mode,
+        path,
+        identity,
+        state: Mutex::new(State {
+            entries,
+            dirty: false,
+        }),
+    };
     if MANIFEST.set(loaded).is_err() {
         return;
     }
@@ -282,7 +296,12 @@ pub(crate) fn load() {
             "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed"
         );
     } else {
-        tracing::debug!(file = found, ?mode, ms, "pipeline warm manifest: no entries");
+        tracing::debug!(
+            file = found,
+            ?mode,
+            ms,
+            "pipeline warm manifest: no entries"
+        );
     }
 }
 
@@ -323,13 +342,17 @@ fn described_into(entries: &mut Entries, key: &str, name: Option<&str>, run_own:
 
 /// Puts `key`'s `name` in `entries`; whether that changed them.
 fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
-    let (Some(key), Some(name)) = (hex16(key), hex16(name)) else { return false };
+    let (Some(key), Some(name)) = (hex16(key), hex16(name)) else {
+        return false;
+    };
     entries.insert(key, name) != Some(name)
 }
 
 /// Drops the entry of the title pipeline with `key`.
 pub(crate) fn forget(key: &str) {
-    let (Some(loaded), Some(key)) = (MANIFEST.get(), hex16(key)) else { return };
+    let (Some(loaded), Some(key)) = (MANIFEST.get(), hex16(key)) else {
+        return;
+    };
     let mut state = state(loaded);
     if state.entries.remove(&key).is_some() {
         state.dirty = true;
@@ -389,7 +412,10 @@ pub(crate) fn flush() -> Option<io::Result<usize>> {
 
 /// The file's entries, if it is a manifest of `identity`.
 fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
-    if bytes.len() < HEADER || &bytes[..MAGIC.len()] != MAGIC || bytes[MAGIC.len()..HEADER] != identity[..] {
+    if bytes.len() < HEADER
+        || &bytes[..MAGIC.len()] != MAGIC
+        || bytes[MAGIC.len()..HEADER] != identity[..]
+    {
         return None;
     }
     let mut entries = Entries::new();
@@ -500,7 +526,15 @@ impl Parts {
         part(&self.exe);
         part(&self.translation);
         let postfx = self.postfx;
-        part(&[postfx.vignette, postfx.gradient, postfx.dof, postfx.heat_haze].map(u8::from));
+        part(
+            &[
+                postfx.vignette,
+                postfx.gradient,
+                postfx.dof,
+                postfx.heat_haze,
+            ]
+            .map(u8::from),
+        );
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
         part(self.samplers);
@@ -606,7 +640,10 @@ fn module(name: &str) -> Vec<u8> {
     let mut path = vec![0u16; ROOM];
     // SAFETY: a module's handle and a buffer of the length given.
     let length = unsafe { GetModuleFileNameW(handle, path.as_mut_ptr(), ROOM as u32) } as usize;
-    let Some(path) = path.get(..length).filter(|p| !p.is_empty() && p.len() < ROOM) else {
+    let Some(path) = path
+        .get(..length)
+        .filter(|p| !p.is_empty() && p.len() < ROOM)
+    else {
         out.extend_from_slice(b": no path");
         return out;
     };
@@ -640,14 +677,21 @@ fn affects_blobs(key: &OsStr) -> bool {
     let key = key.to_string_lossy().to_ascii_uppercase();
     (key.starts_with("LARP_") || key.starts_with("VKD3D_"))
         && !RUNTIME_ONLY.contains(&key.as_str())
-        && !RUNTIME_ONLY_PREFIXES.iter().any(|prefix| key.starts_with(prefix))
+        && !RUNTIME_ONLY_PREFIXES
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
 }
 
 /// Those of `vars` that [`affects_blobs`], sorted by name and value.
 fn blob_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut env: Vec<_> = vars
         .filter(|(key, _)| affects_blobs(key))
-        .map(|(key, value)| (key.as_encoded_bytes().to_vec(), value.as_encoded_bytes().to_vec()))
+        .map(|(key, value)| {
+            (
+                key.as_encoded_bytes().to_vec(),
+                value.as_encoded_bytes().to_vec(),
+            )
+        })
         .collect();
     env.sort();
     env
@@ -666,7 +710,10 @@ mod tests {
             diagnostics: false,
             replacements: [3; 32],
             samplers: b"title places",
-            modules: [b"d3d12.dll: C:/w/d3d12.dll".to_vec(), b"D3D12Core.dll: not loaded".to_vec()],
+            modules: [
+                b"d3d12.dll: C:/w/d3d12.dll".to_vec(),
+                b"D3D12Core.dll: not loaded".to_vec(),
+            ],
             env: vec![(b"LARP_X".to_vec(), b"1".to_vec())],
         }
     }
@@ -675,7 +722,10 @@ mod tests {
     fn a_host_float_mode_changes_the_translation_identity() {
         assert_ne!(translation_settings_for(0), translation_settings_for(1));
         assert_ne!(translation_settings_for(1), translation_settings_for(0b111));
-        assert_eq!(translation_settings_for(0b101), translation_settings_for(0b101));
+        assert_eq!(
+            translation_settings_for(0b101),
+            translation_settings_for(0b101)
+        );
     }
 
     #[test]
@@ -694,10 +744,16 @@ mod tests {
             ("samplers refused", |p| p.samplers = b"this run's places"),
             ("samplers unordered", |p| p.samplers = b"unordered"),
             ("d3d12", |p| p.modules[0].push(b'!')),
-            ("d3d12core", |p| p.modules[1] = b"D3D12Core.dll: C:/w/D3D12Core.dll".to_vec()),
+            ("d3d12core", |p| {
+                p.modules[1] = b"D3D12Core.dll: C:/w/D3D12Core.dll".to_vec()
+            }),
             ("env value", |p| p.env[0].1 = b"2".to_vec()),
-            ("env added", |p| p.env.push((b"VKD3D_CONFIG".to_vec(), b"fault".to_vec()))),
-            ("env split", |p| p.env[0] = (b"LARP_X1".to_vec(), Vec::new())),
+            ("env added", |p| {
+                p.env.push((b"VKD3D_CONFIG".to_vec(), b"fault".to_vec()))
+            }),
+            ("env split", |p| {
+                p.env[0] = (b"LARP_X1".to_vec(), Vec::new())
+            }),
         ];
         let base = parts().identity();
         assert_eq!(base, parts().identity(), "deterministic");
@@ -705,25 +761,67 @@ mod tests {
         for (name, flip) in flips {
             let mut p = parts();
             flip(&mut p);
-            assert!(seen.insert(p.identity()), "{name} did not change the identity");
+            assert!(
+                seen.insert(p.identity()),
+                "{name} did not change the identity"
+            );
         }
     }
 
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
-            "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
-            "LARP_ASYNC_RESIDENT", "LARP_MIPS_READ_POOL", "LARP_TEXTURE_ALLOC_INFO_CACHE", "LARP_TEXHEAP_FAST_SEARCH",
-            "LARP_PRELOAD", "LARP_PRELOAD_FLUSH_S", "LARP_KEEP_GRAPHICS_PIPELINES", "LARP_KEEP_DRAWN_PIPELINES",
-            "LARP_KEEP_WORLD_LOAD", "LARP_QUAD_PREWARM", "LARP_QUAD_VARIANT_WAIT", "LARP_PIPELINE_BLOBS_MEMORY_MB",
-            "LARP_PIPELINE_WAIT_MS", "LARP_PIPELINE_HOLD_PRIORITY", "LARP_WORKER_STACK_MB", "LARP_LOG",
-            "LARP_LOG_FILE", "LARP_CARD_TIMES", "LARP_WARM_MANIFEST", "LARP_HIDE_PIPELINE_BANNER",
-            "LARP_GAME_LANGUAGE", "LARP_WEATHER_FIX", "LARP_VSYNC", "LARP_NO_TEARING", "larp_log", "PATH", "LARPX",
-            "LARP_SHADER_REPLACE", "VKD3D_CONFIG", "LARP_PRELOADX", "Larp_Pipeline_Blobs",
+            "LARP_UPLOAD_ARENA_SHARED",
+            "LARP_UPLOAD_ARENA_AHEAD",
+            "LARP_HEAP_GROW_ONE",
+            "LARP_UPLOAD_HEAP_RETAIN",
+            "LARP_ASYNC_RESIDENT",
+            "LARP_MIPS_READ_POOL",
+            "LARP_TEXTURE_ALLOC_INFO_CACHE",
+            "LARP_TEXHEAP_FAST_SEARCH",
+            "LARP_PRELOAD",
+            "LARP_PRELOAD_FLUSH_S",
+            "LARP_KEEP_GRAPHICS_PIPELINES",
+            "LARP_KEEP_DRAWN_PIPELINES",
+            "LARP_KEEP_WORLD_LOAD",
+            "LARP_QUAD_PREWARM",
+            "LARP_QUAD_VARIANT_WAIT",
+            "LARP_PIPELINE_BLOBS_MEMORY_MB",
+            "LARP_PIPELINE_WAIT_MS",
+            "LARP_PIPELINE_HOLD_PRIORITY",
+            "LARP_WORKER_STACK_MB",
+            "LARP_LOG",
+            "LARP_LOG_FILE",
+            "LARP_CARD_TIMES",
+            "LARP_WARM_MANIFEST",
+            "LARP_HIDE_PIPELINE_BANNER",
+            "LARP_GAME_LANGUAGE",
+            "LARP_WEATHER_FIX",
+            "LARP_VSYNC",
+            "LARP_NO_TEARING",
+            "larp_log",
+            "PATH",
+            "LARPX",
+            "LARP_SHADER_REPLACE",
+            "VKD3D_CONFIG",
+            "LARP_PRELOADX",
+            "Larp_Pipeline_Blobs",
         ];
-        let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
+        let env = blob_env(
+            vars.iter()
+                .rev()
+                .map(|k| (OsString::from(k), OsString::from("v"))),
+        );
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
-        assert_eq!(names, [&b"LARP_PRELOADX"[..], b"LARP_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]);
+        assert_eq!(
+            names,
+            [
+                &b"LARP_PRELOADX"[..],
+                b"LARP_SHADER_REPLACE",
+                b"Larp_Pipeline_Blobs",
+                b"VKD3D_CONFIG"
+            ]
+        );
     }
 
     #[test]
@@ -732,26 +830,62 @@ mod tests {
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         let with = |key: &str| {
             let mut changed = base.clone();
-            changed.env.extend(blob_env([(OsString::from(key), OsString::from("1"))].into_iter()));
+            changed.env.extend(blob_env(
+                [(OsString::from(key), OsString::from("1"))].into_iter(),
+            ));
             decode(&bytes, &changed.identity())
         };
         for key in [
-            "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
-            "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
-            "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
-            "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_SUBRENDER_WORKERS",
-            "LARP_ASYNC_COMPUTE", "LARP_HOST_RAM_FLOOR_MB",
-            "LARP_DATA_DIR", "LARP_TILES_AFTER_COPIES", "LARP_COMPILER_GUARD",
-            "LARP_THIN_THREADS", "LARP_THIN_EARLY_PRIORITY", "LARP_THIN_LARGEST_FIRST", "LARP_THIN_TRACE_MS",
-            "LARP_DRIVER_CACHE_TRIM", "LARP_KEEP_MIN_FREE_MB", "LARP_INFLATE_CACHE_MB", "LARP_INFLATE_STATS", "LARP_ARENA_KEEP",
-            "LARP_RR_FRESH_FRAMES", "LARP_PSO_BIND_TRACE_US", "LARP_PSO_PREBIND",
+            "LARP_NO_TEARING",
+            "LARP_PERF_OVERLAY",
+            "LARP_PANEL_SCALE",
+            "LARP_OVERLAY_THEME",
+            "LARP_DLSS_PRESET",
+            "LARP_XESS_FG",
+            "Larp_Input_Script",
+            "LARP_PROMPTS",
+            "LARP_MNK_BINDINGS",
+            "LARP_DS_TRIGGERS",
+            "LARP_DS_TRIGGER_STRENGTH",
+            "LARP_DS_TRIGGER_RUMBLE",
+            "LARP_DS_HAPTICS",
+            "LARP_DS_LIGHTBAR",
+            "LARP_DS_TOUCHPAD",
+            "LARP_DS_SDL",
+            "LARP_OWNED",
+            "LARP_DSTORAGE_CACHE_GB",
+            "LARP_SUBRENDER_WORKERS",
+            "LARP_ASYNC_COMPUTE",
+            "LARP_HOST_RAM_FLOOR_MB",
+            "LARP_DATA_DIR",
+            "LARP_TILES_AFTER_COPIES",
+            "LARP_COMPILER_GUARD",
+            "LARP_THIN_THREADS",
+            "LARP_THIN_EARLY_PRIORITY",
+            "LARP_THIN_LARGEST_FIRST",
+            "LARP_THIN_TRACE_MS",
+            "LARP_DRIVER_CACHE_TRIM",
+            "LARP_KEEP_MIN_FREE_MB",
+            "LARP_INFLATE_CACHE_MB",
+            "LARP_INFLATE_STATS",
+            "LARP_ARENA_KEEP",
+            "LARP_RR_FRESH_FRAMES",
+            "LARP_PSO_BIND_TRACE_US",
+            "LARP_PSO_PREBIND",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
         }
         for key in [
-            "LARP_INPUT_SCRIPT_2", "LARP_DS_UNKNOWN", "LARP_MIP_BIAS", "LARP_SHADER_REPLACE", "LARP_DLSS_INT8",
-            "LARP_MFG_UNLOCKER", "LARP_RT", "LARP_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
+            "LARP_INPUT_SCRIPT_2",
+            "LARP_DS_UNKNOWN",
+            "LARP_MIP_BIAS",
+            "LARP_SHADER_REPLACE",
+            "LARP_DLSS_INT8",
+            "LARP_MFG_UNLOCKER",
+            "LARP_RT",
+            "LARP_AMD_GLASS_PREPASS",
+            "VKD3D_CONFIG",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
         }
@@ -759,10 +893,19 @@ mod tests {
 
     #[test]
     fn runtime_knobs_never_name_a_description_input() {
-        let inputs = larp_shader::SWITCHES.iter().copied().chain(["LARP_SHADER_REPLACE", "LARP_PIPELINE_BLOBS"]);
+        let inputs = larp_shader::SWITCHES
+            .iter()
+            .copied()
+            .chain(["LARP_SHADER_REPLACE", "LARP_PIPELINE_BLOBS"]);
         for input in inputs {
-            assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
-            assert!(!RUNTIME_ONLY.contains(&input), "{input} is listed as runtime-only");
+            assert!(
+                affects_blobs(OsStr::new(input)),
+                "{input} is left out of the identity"
+            );
+            assert!(
+                !RUNTIME_ONLY.contains(&input),
+                "{input} is listed as runtime-only"
+            );
         }
         for knob in RUNTIME_ONLY {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
@@ -781,7 +924,10 @@ mod tests {
         assert_eq!(bytes.len(), HEADER + 3 * RECORD);
         let expected: Entries = entries.iter().copied().collect();
         assert_eq!(decode(&bytes, &identity), Some(expected.clone()));
-        assert_eq!(bytes, encode(&identity, entries.iter().rev().copied().collect()));
+        assert_eq!(
+            bytes,
+            encode(&identity, entries.iter().rev().copied().collect())
+        );
 
         let mut torn = bytes.clone();
         torn.extend_from_slice(&[9; RECORD - 1]);
@@ -797,16 +943,27 @@ mod tests {
         let mut twice = bytes.clone();
         twice.extend_from_slice(&name(3));
         twice.extend_from_slice(&name(9));
-        assert_eq!(decode(&twice, &identity).unwrap().get(&name(3)), Some(&name(9)));
+        assert_eq!(
+            decode(&twice, &identity).unwrap().get(&name(3)),
+            Some(&name(9))
+        );
 
-        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
-        let dir = std::env::temp_dir().join(format!("larp-manifest-test-{}-{nonce}", std::process::id()));
+        let nonce = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("larp-manifest-test-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE);
         write_whole(&path, &bytes).unwrap();
         write_whole(&path, &twice).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), twice);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no temporary file left"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -817,7 +974,10 @@ mod tests {
         assert_eq!(hex16(key).map(|b| to_hex(&b)).as_deref(), Some(key));
         let mut entries = Entries::new();
         assert!(note_into(&mut entries, key, name));
-        assert!(!note_into(&mut entries, key, name), "the same entry is no change");
+        assert!(
+            !note_into(&mut entries, key, name),
+            "the same entry is no change"
+        );
         for bad in [
             "",
             "abc",
@@ -872,7 +1032,15 @@ mod tests {
         }
         assert_eq!(mode(Some("verify")), Mode::Verify);
         assert_eq!(mode(Some(" Verify")), Mode::Verify);
-        for on in [None, Some("1"), Some(""), Some(" "), Some("on"), Some("TRUE"), Some("yes")] {
+        for on in [
+            None,
+            Some("1"),
+            Some(""),
+            Some(" "),
+            Some("on"),
+            Some("TRUE"),
+            Some("yes"),
+        ] {
             assert_eq!(mode(on), Mode::On, "{on:?}");
         }
         for bogus in ["2", "disabled", "verify-all", "\"0\""] {

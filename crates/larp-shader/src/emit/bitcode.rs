@@ -459,9 +459,7 @@ impl Module {
     pub fn f32_value(&self, v: V) -> Option<f32> {
         match v {
             V::Const(i) => match &self.consts[i as usize] {
-                (ty, Const::Float(bits))
-                    if self.types[ty.0 as usize] == TypeDef::Float =>
-                {
+                (ty, Const::Float(bits)) if self.types[ty.0 as usize] == TypeDef::Float => {
                     Some(f32::from_bits(*bits))
                 }
                 _ => None,
@@ -477,12 +475,16 @@ impl Module {
                 V::Const(i) => {
                     return match self.consts[i as usize].1 {
                         Const::Float(bits)
-                            if self.types[self.consts[i as usize].0.0 as usize] == TypeDef::Float =>
+                            if self.types[self.consts[i as usize].0.0 as usize]
+                                == TypeDef::Float =>
                         {
                             Some(f32::from_bits(bits))
                         }
                         Const::Int(bits)
-                            if matches!(self.types[self.consts[i as usize].0.0 as usize], TypeDef::Int(32)) =>
+                            if matches!(
+                                self.types[self.consts[i as usize].0.0 as usize],
+                                TypeDef::Int(32)
+                            ) =>
                         {
                             Some(f32::from_bits(bits as u32))
                         }
@@ -536,9 +538,9 @@ impl Module {
                                 // 21 = Exp, 23 = Log, 25 = Rsqrt
                                 Some(21 | 23 | 25) => true,
                                 // 6 = FAbs
-                                Some(6) if depth > 0 => {
-                                    args.get(1).is_some_and(|&a| self.may_be_non_finite(a, depth - 1))
-                                }
+                                Some(6) if depth > 0 => args
+                                    .get(1)
+                                    .is_some_and(|&a| self.may_be_non_finite(a, depth - 1)),
                                 _ => false,
                             }
                         } else {
@@ -556,9 +558,9 @@ impl Module {
                         self.may_be_non_finite(*t, depth - 1)
                             || self.may_be_non_finite(*f, depth - 1)
                     }
-                    Op::Phi(arms) if depth > 0 => {
-                        arms.iter().any(|&(a, _)| self.may_be_non_finite(a, depth - 1))
-                    }
+                    Op::Phi(arms) if depth > 0 => arms
+                        .iter()
+                        .any(|&(a, _)| self.may_be_non_finite(a, depth - 1)),
                     Op::Cast(Cast::Bitcast, x) if depth > 0 => {
                         self.may_be_non_finite(*x, depth - 1)
                     }
@@ -607,8 +609,7 @@ impl Module {
                     }
                     Op::Bin(Bin::Add | Bin::Sub | Bin::Mul, a, b)
                         if matches!(self.types[inst.ty.0 as usize], TypeDef::Float)
-                            && (self.may_be_non_finite(*a, 2)
-                                || self.may_be_non_finite(*b, 2)) =>
+                            && (self.may_be_non_finite(*a, 2) || self.may_be_non_finite(*b, 2)) =>
                     {
                         strict[i as usize] = true;
                     }
@@ -977,7 +978,9 @@ impl Module {
             b = idom[b];
         };
         for &u in rpo {
-            let Some(Term::CondBr(c, t, f)) = self.blocks[u].term else { continue };
+            let Some(Term::CondBr(c, t, f)) = self.blocks[u].term else {
+                continue;
+            };
             if t == f || !dominates(t, u) || !dominates(f, u) {
                 continue;
             }
@@ -1019,7 +1022,11 @@ impl Module {
             b = idom[b];
         };
         for &h in rpo {
-            let mut back: Vec<usize> = preds[h].iter().copied().filter(|&u| dominates(h, u)).collect();
+            let mut back: Vec<usize> = preds[h]
+                .iter()
+                .copied()
+                .filter(|&u| dominates(h, u))
+                .collect();
             back.sort_unstable();
             back.dedup();
             if back.len() < 2 {
@@ -1029,9 +1036,14 @@ impl Module {
             self.terminate(latch, Term::Br(h));
             for p in self.blocks[h].phis.clone() {
                 let ty = self.insts[p as usize].ty;
-                let Op::Phi(incoming) = self.insts[p as usize].op.clone() else { continue };
-                let (round, mut kept): (Vec<_>, Vec<_>) = incoming.into_iter().partition(|x| back.contains(&x.1));
-                let Some(&(first, _)) = round.first() else { continue };
+                let Op::Phi(incoming) = self.insts[p as usize].op.clone() else {
+                    continue;
+                };
+                let (round, mut kept): (Vec<_>, Vec<_>) =
+                    incoming.into_iter().partition(|x| back.contains(&x.1));
+                let Some(&(first, _)) = round.first() else {
+                    continue;
+                };
                 let v = if round.iter().all(|x| x.0 == first) {
                     first
                 } else {
@@ -1745,7 +1757,11 @@ mod tests {
         let i32t = m.int(32);
         let void = m.void();
         let h_one = m.f16(0x3c00);
-        assert_eq!(m.f32_value(h_one), None, "half bits are not an f32 constant");
+        assert_eq!(
+            m.f32_value(h_one),
+            None,
+            "half bits are not an f32 constant"
+        );
 
         let fty = m.func_ty(void, vec![]);
         m.ptr(fty);
