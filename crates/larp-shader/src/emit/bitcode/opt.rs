@@ -2160,6 +2160,10 @@ impl Module {
     /// The value instruction `i` is known to have without it, if any: a
     /// constant or an earlier value. May instead give `i` simpler operands
     /// (`changed` says so).
+    // Keep IEEE-754 `==` guards on float constants (`y == 0.0` also matches
+    // `-0.0`); clippy's suggested literal float patterns compare structurally
+    // and would change signed-zero / NaN constant folding.
+    #[allow(clippy::redundant_guards)]
     fn simplify(&mut self, i: u32, changed: &mut bool) -> Option<V> {
         let ty = self.insts[i as usize].ty;
         match self.insts[i as usize].op {
@@ -5001,11 +5005,11 @@ impl Module {
                             ok = false;
                             break;
                         }
-                        if let V::Inst(id) = first {
-                            if phi_marks[id as usize] == phi_gen {
-                                ok = false;
-                                break;
-                            }
+                        if let V::Inst(id) = first
+                            && phi_marks[id as usize] == phi_gen
+                        {
+                            ok = false;
+                            break;
                         }
                         phi_vals.push((p, first));
                     }
@@ -5926,10 +5930,10 @@ impl Module {
                         } else if let Some((x, y)) = single_mul(b_op) {
                             if let Some(kx) = self.f32_value(x).filter(|v| v.is_finite()) {
                                 Some((self.f32((-kx).to_bits()), y, a))
-                            } else if let Some(ky) = self.f32_value(y).filter(|v| v.is_finite()) {
-                                Some((x, self.f32((-ky).to_bits()), a))
                             } else {
-                                None
+                                self.f32_value(y)
+                                    .filter(|v| v.is_finite())
+                                    .map(|ky| (x, self.f32((-ky).to_bits()), a))
                             }
                         } else {
                             None

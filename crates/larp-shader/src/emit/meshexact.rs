@@ -184,7 +184,7 @@ pub(super) fn plan(
         scalar_src(or, 0).ok_or(SHAPE)?,
         scalar_src(or, 1).ok_or(SHAPE)?,
     ]
-    .map(|w| moves(w));
+    .map(&moves);
     let shifted = |v: Value| -> Option<Value> {
         let inst = def.get(&v).map(|&s| inst_at(s))?;
         let Fields::Sop { src, .. } = &inst.fields else {
@@ -197,7 +197,7 @@ pub(super) fn plan(
         (inst.name() == "s_lshl_b32" && by_12)
             .then(|| scalar_src(inst, 0))
             .flatten()
-            .map(|w| moves(w))
+            .map(&moves)
     };
     let (vertices, primitives) = match (shifted(sides[0]), shifted(sides[1])) {
         (None, Some(pr)) => (sides[0], pr),
