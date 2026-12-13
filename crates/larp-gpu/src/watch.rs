@@ -3832,8 +3832,10 @@ mod watch_tests {
     impl WriteWatchAllocation {
         fn new(len: usize) -> Self {
             use windows_sys::Win32::System::Memory::{
-                MEM_COMMIT, MEM_RESERVE, MEM_WRITE_WATCH, PAGE_READWRITE, VirtualAlloc,
+                MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
             };
+            // winnt.h: not emitted by windows-sys 0.61 (same as modules/xmem.rs).
+            const MEM_WRITE_WATCH: u32 = 0x20_0000;
             // SAFETY: allocates a new private write-watched reservation.
             let at = unsafe {
                 VirtualAlloc(

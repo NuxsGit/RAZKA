@@ -142,8 +142,21 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'repair-clippy.log'
-          cargo clippy --workspace --all-targets --message-format=short -- -D warnings 2>&1 | Tee-Object -FilePath $log
+          cargo clippy --workspace --all-targets --keep-going --message-format=short -- -D warnings 2>&1 | Tee-Object -FilePath $log
           Write-Host "CLIPPY EXIT CODE: $LASTEXITCODE"
+          $global:LASTEXITCODE = 0
+          exit 0
+
+      - name: Compile all check.ps1 test targets with --keep-going
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'repair-compile.log'
+          $pkgs = @('-p','larp-core','-p','larp-loader','-p','larp-pipeline','-p','larp-formats','-p','larp-deflate','-p','larp-opus','-p','larp-gpu','-p','larp-shader','-p','larp-hle','-p','larp-game','-p','larp-ultrawide')
+          & cargo test --locked --lib --no-run --keep-going --message-format=short @pkgs 2>&1 | Tee-Object -FilePath $log
+          Write-Host "LIB COMPILE EXIT CODE: $LASTEXITCODE"
+          & cargo test --locked --no-run --keep-going --message-format=short -p larp 2>&1 | Tee-Object -FilePath $log -Append
+          Write-Host "LARP COMPILE EXIT CODE: $LASTEXITCODE"
           $global:LASTEXITCODE = 0
           exit 0
 
@@ -195,6 +208,7 @@ jobs:
               @('cargo fmt', 'repair-fmt.log'),
               @('zip 9 / serde_json upgrade + launcher tests', 'repair-deps.log'),
               @('cargo clippy -D warnings', 'repair-clippy.log'),
+              @('cargo test --no-run --keep-going', 'repair-compile.log'),
               @('scripts/check.ps1', 'repair-check.log'),
               @('gitleaks detect', 'repair-gitleaks.log')
             )) {
@@ -205,7 +219,7 @@ jobs:
               $raw = [IO.File]::ReadAllText($file) -replace '\x1b\[[0-9;?]*[ -/]*[@-~]', ''
               $lines = $raw -split "`r?`n"
               Write-Host ("Log " + $title + ": " + $lines.Count + " lines")
-              $key = $lines | Where-Object { $_ -match '(?i)error|warning:|failed|panic|vulnerab|EXIT CODE' } | Select-Object -First 150
+              $key = $lines | Where-Object { $_ -match '(?i)error|warning:|failed|panic|vulnerab|EXIT CODE' } | Select-Object -First 300
               if ($key) {
                 $sections.Add("``````text`n" + ($key -join "`n") + "`n``````")
               }
