@@ -8,3 +8,9 @@ is VI-Ultrawide v0.1.9 by outcome, built into vodka.exe from its source
 Project: https://github.com/outcome/VI-Ultrawide
 
 Thanks to outcome for the mod.
+
+License
+-------
+
+MIT (added upstream in commit a72b841, "Add MIT license (#20)").
+The full upstream license text is reproduced in LICENSE next to this file.

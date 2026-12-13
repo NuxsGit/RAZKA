@@ -11,19 +11,19 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
-larp-core = { path = "crates/larp-core" }
-larp-pe = { path = "crates/larp-pe" }
-larp-loader = { path = "crates/larp-loader" }
-larp-hle = { path = "crates/larp-hle" }
-larp-gpu = { path = "crates/larp-gpu" }
-larp-shader = { path = "crates/larp-shader" }
-larp-formats = { path = "crates/larp-formats" }
-larp-pipeline = { path = "crates/larp-pipeline" }
-larp-game = { path = "crates/larp-game" }
-larp-tracy = { path = "crates/larp-tracy" }
-larp-ultrawide = { path = "crates/larp-ultrawide" }
-larp-deflate = { path = "crates/larp-deflate" }
-larp-opus = { path = "crates/larp-opus" }
+larp-core = { version = "0.1.0", path = "crates/larp-core" }
+larp-pe = { version = "0.1.0", path = "crates/larp-pe" }
+larp-loader = { version = "0.1.0", path = "crates/larp-loader" }
+larp-hle = { version = "0.1.0", path = "crates/larp-hle" }
+larp-gpu = { version = "0.1.0", path = "crates/larp-gpu" }
+larp-shader = { version = "0.1.0", path = "crates/larp-shader" }
+larp-formats = { version = "0.1.0", path = "crates/larp-formats" }
+larp-pipeline = { version = "0.1.0", path = "crates/larp-pipeline" }
+larp-game = { version = "0.1.0", path = "crates/larp-game" }
+larp-tracy = { version = "0.1.0", path = "crates/larp-tracy" }
+larp-ultrawide = { version = "0.1.0", path = "crates/larp-ultrawide" }
+larp-deflate = { version = "0.1.0", path = "crates/larp-deflate" }
+larp-opus = { version = "0.1.0", path = "crates/larp-opus" }
 
 # External crates
 anyhow = "1.0.104"

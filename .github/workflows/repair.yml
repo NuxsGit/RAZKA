@@ -1,13 +1,18 @@
 name: Repair CI bootstrap
 
-# Temporary branch-scoped bootstrap used while repairing PR #3. It applies
-# rustfmt / lockfile / machine-applicable clippy fixes, verifies them with the
-# real gates (clippy -D warnings, check.ps1, cargo-deny) and only pushes commits
-# whose verification succeeded. Removed once the PR pipelines are green.
+# Temporary branch-scoped diagnostics/verification harness for PR #3.
+#   .github/repair-mode.txt = diagnose : fast full clippy (JSON) + cargo-deny
+#                                        inventory posted to PR #3 (~5 min).
+#   .github/repair-mode.txt = verify   : strict clippy -D warnings + cargo-deny
+#                                        + scripts/check.ps1; commits only if
+#                                        every gate is green.
+# Removed (with repair-report.mjs and the trigger/mode files) once green.
 on:
   push:
     branches: [arena/323a591e-razka]
-    paths: [.github/repair-trigger.txt]
+    paths:
+      - .github/repair-trigger.txt
+      - .github/repair-mode.txt
   workflow_dispatch: {}
 
 permissions:
@@ -25,7 +30,7 @@ env:
 
 jobs:
   repair:
-    name: Apply fixes and collect Windows diagnostics
+    name: Repair diagnostics and verification
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -40,17 +45,13 @@ jobs:
           ref: arena/323a591e-razka
           fetch-depth: 0
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10
-
-      - name: Setup Node 22 LTS
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          cache: pnpm
-          cache-dependency-path: launcher/pnpm-lock.yaml
+      - name: Read harness mode
+        shell: pwsh
+        run: |
+          $mode = if (Test-Path .github/repair-mode.txt) { (Get-Content .github/repair-mode.txt -Raw).Trim() } else { 'diagnose' }
+          if ($mode -notin @('diagnose', 'verify')) { $mode = 'diagnose' }
+          "MODE=$mode" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Harness mode: $mode"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -66,82 +67,24 @@ jobs:
         with:
           shared-key: repair
 
+      - name: Setup pnpm
+        if: env.MODE == 'verify'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+
+      - name: Setup Node 22 LTS
+        if: env.MODE == 'verify'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: launcher/pnpm-lock.yaml
+
       - name: Install launcher web dependencies
+        if: env.MODE == 'verify'
         working-directory: launcher
         run: pnpm install --frozen-lockfile
-
-      - name: Apply rustfmt if needed
-        shell: pwsh
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'repair-fmt.log'
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          cargo fmt --all -- --check 2>&1 | Tee-Object -FilePath $log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            cargo fmt --all
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            git add -A
-            git commit -m 'style: apply cargo fmt --all with rustfmt 1.98.1'
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            git pull --rebase origin $env:RAZKA_BRANCH
-            git push origin $env:RAZKA_BRANCH
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $global:LASTEXITCODE = 0
-          exit 0
-
-      - name: Update lockfiles (security + yanked crates) and verify launcher tests
-        if: always()
-        shell: pwsh
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'repair-deps.log'
-          try {
-            Push-Location launcher
-            try {
-              pnpm run test 2>&1 | Tee-Object -FilePath $log
-              pnpm run build 2>&1 | Tee-Object -FilePath $log -Append
-              if ($LASTEXITCODE -ne 0) { throw 'launcher frontend build failed' }
-            } finally {
-              Pop-Location
-            }
-            # Root workspace: pin-project-lite 0.2.18 is yanked on crates.io.
-            cargo update -p pin-project-lite 2>&1 | Tee-Object -FilePath $log -Append
-            Push-Location launcher/src-tauri
-            try {
-              # zip 4.6.1 / serde_json < 1.0.157 have RustSec advisories, and
-              # serde / serde_core / serde_derive 1.0.229 are yanked.
-              cargo update -p zip 2>&1 | Tee-Object -FilePath $log -Append
-              cargo update -p serde_json 2>&1 | Tee-Object -FilePath $log -Append
-              cargo update -p serde -p serde_core -p serde_derive 2>&1 | Tee-Object -FilePath $log -Append
-              cargo tree -i zip 2>&1 | Tee-Object -FilePath $log -Append
-              cargo tree -i serde_json 2>&1 | Tee-Object -FilePath $log -Append
-              cargo test --locked 2>&1 | Tee-Object -FilePath $log -Append
-              $testCode = $LASTEXITCODE
-              Write-Host "DEPENDENCY TEST EXIT CODE: $testCode"
-              if ($testCode -ne 0) {
-                git checkout -- Cargo.lock ../../Cargo.lock
-                Write-Host 'Lockfile changes reverted: launcher tests failed.'
-                exit 0
-              }
-            } finally {
-              Pop-Location
-            }
-            git add Cargo.lock launcher/src-tauri/Cargo.lock launcher/src-tauri/Cargo.toml
-            git diff --cached --quiet
-            if ($LASTEXITCODE -eq 0) {
-              Write-Host 'Lockfiles already up to date; nothing to commit.'
-              exit 0
-            }
-            git commit -m 'security: use patched and non-yanked crates in Cargo lockfiles'
-            git pull --rebase origin $env:RAZKA_BRANCH
-            git push origin $env:RAZKA_BRANCH
-          } catch {
-            ('HARNESS ERROR: ' + $_.Exception.Message) | Tee-Object -FilePath $log -Append
-          } finally {
-            $global:LASTEXITCODE = 0
-          }
-          exit 0
 
       - name: Run cargo-deny 0.22.2 on both workspaces
         if: always()
@@ -154,8 +97,10 @@ jobs:
             $archive = Join-Path $env:RUNNER_TEMP 'cargo-deny.tar.gz'
             $asset = 'cargo-deny-0.22.2-x86_64-pc-windows-msvc.tar.gz'
             $url = 'https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/' + $asset
-            Invoke-WebRequest -Uri $url -OutFile $archive
-            Invoke-WebRequest -Uri ($url + '.sha256') -OutFile ($archive + '.sha256')
+            if (-not (Test-Path $archive)) {
+              Invoke-WebRequest -Uri $url -OutFile $archive
+              Invoke-WebRequest -Uri ($url + '.sha256') -OutFile ($archive + '.sha256')
+            }
             $expected = ([IO.File]::ReadAllText($archive + '.sha256').Trim() -split '\s+')[0].ToLowerInvariant()
             $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
             if ($expected -ne $actual) { throw "cargo-deny checksum mismatch: $expected vs $actual" }
@@ -163,10 +108,13 @@ jobs:
             $bin = (Get-ChildItem -Recurse -Filter cargo-deny.exe $dir | Select-Object -First 1).FullName
             & $bin --log-level info --manifest-path ./Cargo.toml check 2>&1 | Tee-Object -FilePath $log
             $rootCode = $LASTEXITCODE
+            '' | Out-File -FilePath $log -Append -Encoding utf8
             & $bin --log-level info --manifest-path ./launcher/src-tauri/Cargo.toml check 2>&1 | Tee-Object -FilePath $log -Append
             $launcherCode = $LASTEXITCODE
             Write-Host "DENY ROOT EXIT CODE: $rootCode"
             Write-Host "DENY LAUNCHER EXIT CODE: $launcherCode"
+            ('DENY ROOT EXIT CODE: ' + $rootCode) | Out-File -FilePath $log -Append -Encoding utf8
+            ('DENY LAUNCHER EXIT CODE: ' + $launcherCode) | Out-File -FilePath $log -Append -Encoding utf8
             "DENY_EXIT=$($rootCode -bor $launcherCode)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           } catch {
             ('HARNESS ERROR: ' + $_.Exception.Message) | Tee-Object -FilePath $log -Append
@@ -176,31 +124,30 @@ jobs:
           }
           exit 0
 
-      - name: Auto-fix machine-applicable lints, format, then run strict clippy
+      - name: Collect full clippy JSON diagnostics
         if: always()
         shell: pwsh
         run: |
-          $log = Join-Path $env:RUNNER_TEMP 'repair-clippy.log'
-          # Without -D warnings every crate still builds, so clippy --fix can see
-          # and repair the whole workspace in one pass (MaybeIncorrect and
-          # suggestion-free lints are never auto-applied).
-          cargo clippy --fix --allow-dirty --workspace --all-targets 2>&1 | Tee-Object -FilePath $log
-          cargo fmt --all 2>&1 | Tee-Object -FilePath $log -Append
-          cargo clippy --workspace --all-targets --keep-going --message-format=short -- -D warnings 2>&1 | Tee-Object -FilePath $log -Append
+          $json = Join-Path $env:RUNNER_TEMP 'repair-clippy.json'
+          $err = Join-Path $env:RUNNER_TEMP 'repair-clippy.stderr.log'
+          $extra = @()
+          if ($env:MODE -eq 'verify') { $extra = @('--', '-D', 'warnings') }
+          # diagnose: warnings stay warnings so every crate is linted to
+          # completion; verify: the exact CI gate (-D warnings). Either way the
+          # JSON diagnostics keep their clippy lint id + primary span.
+          & cargo clippy --workspace --all-targets --keep-going --message-format=json @extra 1> $json 2> $err
           $code = $LASTEXITCODE
           Write-Host "CLIPPY EXIT CODE: $code"
+          Get-Content $err | Select-Object -Last 15
           "CLIPPY_EXIT=$code" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $global:LASTEXITCODE = 0
           exit 0
 
-      - name: Capture check.ps1 diagnostics (PowerShell 5.1 child process)
-        if: always()
+      - name: Run scripts/check.ps1 (PowerShell 5.1 child process)
+        if: env.MODE == 'verify'
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'repair-check.log'
-          # Run the real Windows PowerShell 5.1 engine as a child process: PS 5.1
-          # turns redirected native stderr into terminating NativeCommandErrors,
-          # while pwsh 7 captures both streams faithfully.
           & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\check.ps1 *> $log
           $code = $LASTEXITCODE
           Write-Host "CHECK EXIT CODE: $code"
@@ -208,64 +155,45 @@ jobs:
           $global:LASTEXITCODE = 0
           exit 0
 
-      - name: Commit lint and format fixes only if clippy and tests are green
-        if: always()
+      - name: Commit only when every gate is green and the tree changed
+        if: env.MODE == 'verify'
         shell: pwsh
         run: |
           Write-Host "CLIPPY_EXIT=$env:CLIPPY_EXIT CHECK_EXIT=$env:CHECK_EXIT DENY_EXIT=$env:DENY_EXIT"
-          if ($env:CLIPPY_EXIT -ne '0' -or $env:CHECK_EXIT -ne '0') {
-            Write-Host 'Not committing: clippy or check.ps1 still failing (see PR report).'
+          if ($env:CLIPPY_EXIT -ne '0' -or $env:CHECK_EXIT -ne '0' -or $env:DENY_EXIT -ne '0') {
+            Write-Host 'Not committing: a gate is still failing (see PR report).'
             exit 0
           }
-          $dirty = git status --porcelain
-          if (-not $dirty) {
-            Write-Host 'Working tree clean: nothing to commit.'
+          if (-not (git status --porcelain)) {
+            Write-Host 'All gates green; working tree clean.'
             exit 0
           }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -A
-          git commit -m 'style: satisfy cargo clippy -D warnings across the workspace'
+          git commit -m 'style: satisfy workspace clippy and cargo-deny gates'
           git pull --rebase origin $env:RAZKA_BRANCH
           git push origin $env:RAZKA_BRANCH
           $global:LASTEXITCODE = 0
           exit 0
 
-      - name: Publish repair report to PR #3
+      - name: Publish diagnostics report to PR #3
         if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           try {
-            Write-Host 'Reporter started'
-            $sections = [System.Collections.Generic.List[string]]::new()
-            $sections.Add("### Repair bootstrap run " + $env:GITHUB_RUN_NUMBER)
-            $sections.Add('Commit: `' + $env:GITHUB_SHA + '`')
-            $sections.Add('Gate exit codes: CLIPPY=`' + $env:CLIPPY_EXIT + '` CHECK=`' + $env:CHECK_EXIT + '` DENY=`' + $env:DENY_EXIT + '`')
-            foreach ($pair in @(
-              @('cargo fmt', 'repair-fmt.log'),
-              @('lockfiles + launcher tests', 'repair-deps.log'),
-              @('cargo-deny (runtime + launcher)', 'repair-deny.log'),
-              @('cargo clippy -D warnings', 'repair-clippy.log'),
-              @('scripts/check.ps1', 'repair-check.log')
-            )) {
-              $title = $pair[0]
-              $file = Join-Path $env:RUNNER_TEMP $pair[1]
-              $sections.Add('#### ' + $title)
-              if (-not [IO.File]::Exists($file)) { $sections.Add('_log absent_'); continue }
-              $raw = [IO.File]::ReadAllText($file) -replace '\x1b\[[0-9;?]*[ -/]*[@-~]', ''
-              $lines = $raw -split "`r?`n"
-              Write-Host ("Log " + $title + ": " + $lines.Count + " lines")
-              $key = $lines | Where-Object { $_ -match '(?i)error|warning:|failed|panic|vulnerab|yanked|unmaintained|EXIT CODE' } | Select-Object -First 250
-              if ($key) {
-                $sections.Add("``````text`n" + ($key -join "`n") + "`n``````")
-              }
-              $sections.Add("Tail (last 60 of " + $lines.Count + " lines):`n``````text`n" + (($lines | Select-Object -Last 60) -join "`n") + "`n``````")
+            node .github/repair-report.mjs $env:RUNNER_TEMP $env:GITHUB_RUN_NUMBER $env:GITHUB_SHA $env:MODE $env:CLIPPY_EXIT $env:DENY_EXIT $env:CHECK_EXIT
+            Write-Host "report exit: $LASTEXITCODE"
+            $comments = Get-Content (Join-Path $env:RUNNER_TEMP 'report-comments.json') -Raw | ConvertFrom-Json
+            $i = 0
+            foreach ($c in $comments) {
+              $i++
+              $json = Join-Path $env:RUNNER_TEMP ("repair-comment-" + $i + ".json")
+              [IO.File]::WriteAllText($json, ($c | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+              & gh api ('repos/' + $env:GITHUB_REPOSITORY + '/issues/' + $env:PR_NUMBER + '/comments') --method POST --input $json | Out-Null
+              Write-Host "posted part $i (gh exit $LASTEXITCODE, $($c.body.Length) chars)"
             }
-            $body = ($sections -join "`n`n")
-            if ($body.Length -gt 60000) { $body = $body.Substring(0, 60000) + "`n`n_truncated_" }
-            $json = Join-Path $env:RUNNER_TEMP 'repair-comment.json'
-            [IO.File]::WriteAllText($json, (@{ body = $body } | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
-            & gh api ('repos/' + $env:GITHUB_REPOSITORY + '/issues/' + $env:PR_NUMBER + '/comments') --method POST --input $json
-            Write-Host "gh exit: $LASTEXITCODE"
           } catch {
             Write-Host ('REPORTER ERROR: ' + $_.Exception.Message)
             Write-Host ($_.ScriptStackTrace | Out-String)
