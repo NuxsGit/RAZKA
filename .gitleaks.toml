@@ -17,3 +17,15 @@ targetRules = ["sourcegraph-access-token"]
 regexTarget = "line"
 paths = ['''(?i)^\.github/workflows/.*\.ya?ml$''']
 regexes = ['''^\s*-?\s*uses:\s*[\w.-]+/[\w./-]+@[0-9a-fA-F]{40}(\s+#.*)?$''']
+
+# `generic-api-key` also treats `vectors_key.1, vectors_key.2` (a Rust tuple
+# field access on a variable ending in `_key`, e.g. tracing/debug formatting in
+# larp-gpu) as `key = <secret>` once rustfmt puts the last element at end of
+# line. Exempt only `<identifier>_key.<tuple-index>` captures inside Rust
+# sources; real credentials never have that shape.
+[[allowlists]]
+description = "Rust tuple field accesses on *_key variables are not credentials"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+paths = ['''(?i)\.rs$''']
+regexes = ['''^[A-Za-z_][A-Za-z0-9_]*_key\.[0-9]+$''']
