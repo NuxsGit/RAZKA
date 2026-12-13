@@ -200,6 +200,17 @@ pub const SUPPORTED_GAME_LANGUAGES: &[&str] = &[
     "pl-PL", "ko-KR", "zh-CN", "zh-TW",
 ];
 
+/// Destination paths chosen by legacy migration. `None` keeps the active
+/// RAZKA path instead of inheriting a path into the old installation.
+#[derive(Clone, Debug, Default)]
+pub struct ImportedPaths {
+    pub data_dir: Option<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
+    pub bindings: Option<PathBuf>,
+    pub mods_dir: Option<PathBuf>,
+    pub install_dir: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Config {
@@ -323,11 +334,145 @@ impl Config {
         }
     }
 
-    pub fn save(&self, base: &Path) -> Result<()> {
+    pub fn export_bytes(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let mut bytes = serde_json::to_vec_pretty(self)?;
         bytes.push(b'\n');
-        settings::atomic_write(&base.join("launcher-config.json"), &bytes)
+        Ok(bytes)
+    }
+
+    pub fn save(&self, base: &Path) -> Result<()> {
+        settings::atomic_write(&base.join("launcher-config.json"), &self.export_bytes()?)
+    }
+
+    /// Build an active RAZKA configuration from legacy launcher preferences.
+    /// User preferences survive, but paths are rebound to the migration
+    /// destinations and NVIDIA-only launch options are disabled on Radeon.
+    pub fn for_legacy_import(
+        &self,
+        bytes: &[u8],
+        dest: &ImportedPaths,
+        amd: bool,
+        adjustments: &mut Vec<String>,
+    ) -> Result<Self> {
+        let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let value: serde_json::Value =
+            serde_json::from_slice(json).context("Reading legacy launcher preferences")?;
+        let has_preferences = value
+            .as_object()
+            .is_some_and(|root| ["paths", "launch", "theme", "language"].iter().any(|key| root.contains_key(*key)));
+        // Some early launcher-settings.json files contained only a Paths
+        // object. Importing those as Config would silently reset preferences.
+        let mut next: Self = if has_preferences {
+            serde_json::from_value(value).context("Reading legacy launcher preferences")?
+        } else {
+            self.clone()
+        };
+        let current = &self.paths;
+        let imported = next.paths.clone();
+        next.paths.game_dir = if !current.game_dir.as_os_str().is_empty() || !imported.game_dir.is_absolute() {
+            current.game_dir.clone()
+        } else {
+            imported.game_dir
+        };
+        next.paths.larp_exe = dest
+            .install_dir
+            .as_ref()
+            .map_or_else(|| current.larp_exe.clone(), |dir| dir.join("vodka.exe"));
+        next.paths.data_dir = dest.data_dir.clone().unwrap_or_else(|| current.data_dir.clone());
+        next.paths.cache_dir = dest.cache_dir.clone().unwrap_or_else(|| current.cache_dir.clone());
+        next.paths.bindings = dest.bindings.clone().unwrap_or_else(|| current.bindings.clone());
+        next.paths.shader_replace = if dest.install_dir.is_some() {
+            PathBuf::new()
+        } else {
+            current.shader_replace.clone()
+        };
+        if let Some(mods) = &dest.mods_dir {
+            let runtime = dest
+                .install_dir
+                .as_deref()
+                .or_else(|| next.paths.larp_exe.parent());
+            let default = runtime.map(|dir| dir.join("mods"));
+            next.paths.mods_dir = if default.as_ref() == Some(mods) {
+                PathBuf::new()
+            } else {
+                mods.clone()
+            };
+        } else {
+            next.paths.mods_dir = current.mods_dir.clone();
+        }
+
+        let launch = &mut next.launch;
+        // Never retain a DLL path into the old installation. An empty path
+        // auto-resolves MFGUnlocker beside the active RAZKA runtime or game.
+        launch.mfg_unlocker = PathBuf::new();
+        if !matches!(launch.console.as_str(), "series-x" | "series-s") {
+            launch.console = self.launch.console.clone();
+        }
+        if launch.resolution != DEFAULT
+            && !SETTINGS.iter().any(|def| {
+                def.key == "resolution" && def.choices.iter().any(|c| c.text == launch.resolution)
+            })
+        {
+            launch.resolution = self.launch.resolution.clone();
+        }
+        if !matches!(launch.dlss_preset.as_str(), "default" | "M" | "L" | "K" | "J" | "E" | "D" | "C" | "B" | "A") {
+            launch.dlss_preset = DEFAULT.into();
+        }
+        if !matches!(launch.dlss_int8.as_str(), "off" | "auto-precision" | "auto-performance" | "m-int8" | "m-perf" | "l-int8" | "l-perf") {
+            launch.dlss_int8 = "off".into();
+        }
+        if !matches!(launch.rt.as_str(), "hardware" | "off") {
+            launch.rt = "hardware".into();
+        }
+        if !matches!(launch.prepare_mode.as_str(), "full" | "balanced" | "fast") {
+            launch.prepare_mode = "full".into();
+        }
+        launch.subrender_workers = launch.subrender_workers.clamp(5, 8);
+        if launch.mip_bias.is_some_and(|v| !v.is_finite()) {
+            launch.mip_bias = None;
+        }
+        for budget in [&mut launch.stream_budget, &mut launch.card_budget] {
+            if budget.is_some_and(|v| !(1..=(u64::MAX >> 20)).contains(&v)) {
+                *budget = None;
+            }
+        }
+        if launch.dstorage_cache_gb.is_some_and(|v| v == 0 || v > (u64::MAX >> 30)) {
+            launch.dstorage_cache_gb = None;
+        }
+        if !SUPPORTED_LANGUAGES.contains(&next.language.as_str()) {
+            next.language = default_language();
+        }
+        if !SUPPORTED_GAME_LANGUAGES.contains(&launch.game_language.as_str()) {
+            launch.game_language = "auto".into();
+        }
+        if !matches!(next.theme.preset.as_str(), "ember" | "obsidian" | "paper" | "zinc" | "chalk") {
+            next.theme.preset = self.theme.preset.clone();
+        }
+        next.theme.colors.retain(|key, value| {
+            let digits = value.strip_prefix('#').unwrap_or("");
+            THEME_TOKENS.contains(&key.as_str())
+                && digits.len() == 6
+                && digits.bytes().all(|b| b.is_ascii_hexdigit())
+        });
+
+        if amd {
+            if launch.use_mfg_unlocker || !launch.mfg_unlocker.as_os_str().is_empty() {
+                launch.use_mfg_unlocker = false;
+                launch.mfg_unlocker = PathBuf::new();
+                adjustments.push("launcher.useMfgUnlocker: on → off".into());
+            }
+            if launch.dlss_int8 != "off" {
+                adjustments.push(format!("launcher.dlssInt8: {} → off", launch.dlss_int8));
+                launch.dlss_int8 = "off".into();
+            }
+            if launch.dlss_preset != DEFAULT {
+                adjustments.push(format!("launcher.dlssPreset: {} → default", launch.dlss_preset));
+                launch.dlss_preset = DEFAULT.into();
+            }
+        }
+        next.validate()?;
+        Ok(next)
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -423,6 +568,19 @@ impl Config {
             );
         }
         Ok(())
+    }
+}
+
+/// Read paths from either current `launcher-config.json` or the older
+/// `launcher-settings.json` name without saving or migrating the legacy file.
+pub fn read_legacy_paths(path: &Path) -> Option<Paths> {
+    let bytes = fs::read(path).ok()?;
+    let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    if value.as_object()?.contains_key("paths") {
+        serde_json::from_value::<Config>(value).ok().map(|config| config.paths)
+    } else {
+        serde_json::from_value::<Paths>(value).ok()
     }
 }
 
@@ -694,6 +852,78 @@ mod tests {
         };
         assert!(migrate_core_exe(&mut paths, None));
         assert_eq!(paths.larp_exe, vodka);
+    }
+
+    #[test]
+    fn legacy_import_rebinds_paths_and_only_disables_nvidia_options_on_amd() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut current = Config::default();
+        current.paths.larp_exe = dir.path().join("RAZKA/vodka.exe");
+        current.paths.data_dir = dir.path().join("RAZKA/data");
+        current.paths.cache_dir = dir.path().join("RAZKA/cache");
+        current.paths.bindings = dir.path().join("RAZKA/bindings.ini");
+        current.language = "en".into();
+        current.theme.preset = "ember".into();
+        let paths_only = dir.path().join("launcher-settings.json");
+        fs::write(
+            &paths_only,
+            format!(r#"{{"dataDir":{}}}"#, serde_json::to_string(&dir.path().join("old/data")).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(
+            read_legacy_paths(&paths_only).unwrap().data_dir,
+            dir.path().join("old/data")
+        );
+        let mut adjustments = Vec::new();
+        let unchanged = current
+            .for_legacy_import(&fs::read(&paths_only).unwrap(), &ImportedPaths::default(), false, &mut adjustments)
+            .unwrap();
+        assert_eq!(unchanged.language, "en");
+        assert_eq!(unchanged.theme.preset, "ember");
+        assert!(unchanged.launch.use_mfg_unlocker);
+
+        let legacy = serde_json::to_vec(&serde_json::json!({
+            "language": "fr",
+            "paths": { "dataDir": "relative/is/not/accepted" },
+            "launch": {
+                "console": "series-x",
+                "dlssPreset": "K",
+                "dlssInt8": "m-perf",
+                "useMfgUnlocker": true,
+                "mfgUnlocker": dir.path().join("old/mfg/MFGUnlocker.dll"),
+                "mipBias": -0.5
+            },
+            "theme": { "preset": "paper" }
+        }))
+        .unwrap();
+        let dest = ImportedPaths {
+            data_dir: Some(dir.path().join("new/data")),
+            cache_dir: Some(dir.path().join("new/cache")),
+            bindings: Some(dir.path().join("new/bindings.ini")),
+            ..ImportedPaths::default()
+        };
+        let mut adjustments = Vec::new();
+        let amd = current
+            .for_legacy_import(&legacy, &dest, true, &mut adjustments)
+            .unwrap();
+        assert_eq!(amd.language, "fr");
+        assert_eq!(amd.theme.preset, "paper");
+        assert_eq!(amd.launch.console, "series-x");
+        assert_eq!(amd.launch.mip_bias, Some(-0.5));
+        assert_eq!(amd.launch.dlss_preset, DEFAULT);
+        assert_eq!(amd.launch.dlss_int8, "off");
+        assert!(!amd.launch.use_mfg_unlocker);
+        assert!(amd.launch.mfg_unlocker.as_os_str().is_empty());
+        assert_eq!(amd.paths.data_dir, dir.path().join("new/data"));
+        assert_eq!(adjustments.len(), 3);
+
+        let nvidia = current
+            .for_legacy_import(&legacy, &dest, false, &mut Vec::new())
+            .unwrap();
+        assert_eq!(nvidia.launch.dlss_preset, "K");
+        assert_eq!(nvidia.launch.dlss_int8, "m-perf");
+        assert!(nvidia.launch.use_mfg_unlocker);
+        assert!(nvidia.launch.mfg_unlocker.as_os_str().is_empty());
     }
 
     #[test]
