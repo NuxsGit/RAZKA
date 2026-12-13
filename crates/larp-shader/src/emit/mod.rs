@@ -117,6 +117,7 @@ mod own_bits;
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
 mod rect;
+pub mod rdna4;
 mod sampler;
 mod shader;
 mod threading;
@@ -129,8 +130,8 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia, set_host_nvidia};
-pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
-pub use lower::{host_is_rdna2, set_host_rdna2};
+pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, plain_ints_enabled, set_host_amd};
+pub use lower::{host_is_rdna2, host_is_rdna4, set_host_rdna2, set_host_rdna4};
 pub use rect::rect_list_gs;
 pub use shader::{
     BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS, SLOT_STRIDES,
@@ -686,6 +687,15 @@ fn kills_go_on_default_for(is_amd: bool, rdna2: bool) -> bool {
 /// Raphael, Mendocino) are not counted.
 pub fn rdna2_device(device: u32) -> bool {
     matches!(device, 0x73A0..=0x73FF | 0x7420..=0x743F)
+}
+
+/// Whether an AMD (`0x1002`) PCI device id belongs to the RDNA 4 Navi 4x
+/// allocation blocks: Navi 48 (RX 9070 family, `0x7550` block) and Navi 44
+/// (RX 9060 / 9060 XT, `0x7590` block). The gaps between AMD's chip blocks
+/// are deliberately excluded so an unrelated id never opts into RDNA 4-only
+/// code generation or memory paths.
+pub fn rdna4_device(device: u32) -> bool {
+    matches!(device, 0x7550..=0x755F | 0x7590..=0x759F)
 }
 
 /// The entries of `LARP_KILLS_GO_ON` that were not read (no program hash, no word for every
@@ -1644,7 +1654,10 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
 
 #[cfg(test)]
 mod kills_go_on_tests {
-    use super::{KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device, read_kills_go_on};
+    use super::{
+        KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device, rdna4_device,
+        read_kills_go_on,
+    };
 
     const A: u64 = 0xc10e_7d95_d826_6d2a;
     const B: u64 = 0x43fc_2af1_f709_20f1;
@@ -1774,6 +1787,17 @@ mod kills_go_on_tests {
         // graphics; the ids just outside the ranges.
         for other in [0x731F, 0x744C, 0x747E, 0x7480, 0x7550, 0x164E, 0x739F, 0x7400, 0x741F, 0x7440] {
             assert!(!rdna2_device(other), "{other:#06x}");
+        }
+    }
+
+    #[test]
+    fn rdna4_cards_are_limited_to_navi_4x_device_blocks() {
+        for rdna4 in [0x7550, 0x7551, 0x755F, 0x7590, 0x759F] {
+            assert!(rdna4_device(rdna4), "{rdna4:#06x}");
+            assert!(!rdna2_device(rdna4), "{rdna4:#06x}");
+        }
+        for other in [0, 0x164E, 0x73BF, 0x744C, 0x7480, 0x754F, 0x7560, 0x758F, 0x75A0] {
+            assert!(!rdna4_device(other), "{other:#06x}");
         }
     }
 }

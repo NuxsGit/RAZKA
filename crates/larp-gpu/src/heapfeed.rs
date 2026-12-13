@@ -60,7 +60,7 @@ use crate::host::{CopyClass, CopyUp};
 use crate::shadow::Shadow;
 use crate::staging::{Made, Piece, Staging, Want};
 
-/// `LARP_HEAP_DIRECT=1` (opt-in, default off): announcements written in place.
+/// `LARP_HEAP_DIRECT` (`auto`, `on`, `off`): announcements written in place.
 mod direct;
 
 /// `LARP_HEAP_DIRECT`: whether the fed heap is asked for in card memory the
@@ -72,7 +72,7 @@ pub(crate) fn direct_wanted() -> bool {
 /// Whether the fed heap may be made in card memory the CPU maps
 /// ([`direct::mapped_heap_allowed`]).
 pub(crate) fn mapped_heap_allowed(upload_heaps: bool) -> bool {
-    direct::mapped_heap_allowed(upload_heaps)
+    direct_wanted() && direct::mapped_heap_allowed(upload_heaps)
 }
 
 /// `Host::submit`, under the submission lock, right after its last take of

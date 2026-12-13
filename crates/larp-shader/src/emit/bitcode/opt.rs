@@ -107,6 +107,8 @@ pub(crate) struct Usage {
     pub rovs: bool,
     /// A 64-bit integer, as a result or an operand.
     pub int64: bool,
+    /// A native 16-bit float or integer, as a result or an operand.
+    pub native_low_precision: bool,
     /// A typed load of several components from a UAV.
     pub typed_uav_loads: bool,
     /// A handle from the view heap.
@@ -4691,7 +4693,7 @@ impl Module {
                     let ty = self.insts[p as usize].ty;
                     let select_legal = matches!(
                         self.types[ty.0 as usize],
-                        TypeDef::Int(_) | TypeDef::Float | TypeDef::Double
+                        TypeDef::Int(_) | TypeDef::Half | TypeDef::Float | TypeDef::Double
                     );
                     if vt != vf && !select_legal {
                         phis_ok = false;
@@ -7888,6 +7890,7 @@ impl Module {
         let mut u = Usage::default();
         let reached = self.reached();
         let wide = |ty: Ty| self.types[ty.0 as usize] == TypeDef::Int(64);
+        let low = |ty: Ty| matches!(self.types[ty.0 as usize], TypeDef::Half | TypeDef::Int(16));
         let mut call_kind = Vec::with_capacity(self.funcs.len());
         let mut annotate_id = None;
         for (idx, f) in self.funcs.iter().enumerate() {
@@ -7940,7 +7943,12 @@ impl Module {
             for &i in blk.phis.iter().chain(&blk.body) {
                 let inst = &self.insts[i as usize];
                 u.int64 |= wide(inst.ty);
-                for_each_operand(&inst.op, |v| u.int64 |= wide(self.type_of(v)));
+                u.native_low_precision |= low(inst.ty);
+                for_each_operand(&inst.op, |v| {
+                    let ty = self.type_of(v);
+                    u.int64 |= wide(ty);
+                    u.native_low_precision |= low(ty);
+                });
                 let Op::Call(f, args) = &inst.op else {
                     continue;
                 };
@@ -9610,6 +9618,81 @@ mod tests {
         let last = *m.blocks[b].body.last().unwrap();
         assert!(matches!(m.insts[last as usize].op, Op::Store(_, v) if v == h));
         assert!(m.funcs.iter().all(|f| f.name != "dx.op.tertiary.f32"));
+    }
+
+    #[test]
+    fn native_half_stays_strict_under_fast_fp_and_cse() {
+        let mut m = Module::default();
+        m.set_fast_fp(true);
+        let b = m.new_block();
+        let half = m.half();
+        let px = m.global("x", half, 3);
+        let py = m.global("y", half, 3);
+        let x = m.load(b, px);
+        let y = m.load(b, py);
+        let zero = m.f16(0);
+        let one = m.f16(0x3c00);
+        let add0 = m.bin(b, Bin::Add, x, zero);
+        let mul0 = m.bin(b, Bin::Mul, x, zero);
+        let mul1 = m.bin(b, Bin::Mul, x, one);
+        let sub = m.bin(b, Bin::Sub, x, x);
+        let xy = m.bin(b, Bin::Add, x, y);
+        let xy_again = m.bin(b, Bin::Add, x, y);
+        let yx = m.bin(b, Bin::Add, y, x);
+        let values = [add0, mul0, mul1, sub, xy, xy_again, yx];
+        for (n, &value) in values.iter().enumerate() {
+            let out = m.global(&format!("out{n}"), half, 3);
+            m.store(b, out, value);
+        }
+        m.terminate(b, Term::Ret);
+        m.optimise(FOLD | REUSE);
+
+        // Signaling NaNs and signed zero still forbid the f32 FAST_FP folds.
+        for value in [add0, mul0, mul1, sub, yx] {
+            assert!(matches!(instruction(&m, value), Op::Bin(..)));
+        }
+        let stored: Vec<V> = m.blocks[b]
+            .body
+            .iter()
+            .filter_map(|&i| match m.insts[i as usize].op {
+                Op::Store(_, v) => Some(v),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stored, [add0, mul0, mul1, sub, xy, xy, yx]);
+        assert!(m.usage().native_low_precision);
+        m.write();
+    }
+
+    #[test]
+    fn native_i16_folds_with_16bit_wrap_and_sign() {
+        let mut m = Module::default();
+        let b = m.new_block();
+        let i16t = m.int(16);
+        let max = m.int_const(i16t, 0x7fff);
+        let two = m.int_const(i16t, 2);
+        let wrapped = m.bin(b, Bin::Add, max, two);
+        let min = m.int_const(i16t, -0x8000);
+        let fifteen = m.int_const(i16t, 15);
+        let sign = m.bin(b, Bin::AShr, min, fifteen);
+        let out0 = m.global("out0", i16t, 3);
+        let out1 = m.global("out1", i16t, 3);
+        m.store(b, out0, wrapped);
+        m.store(b, out1, sign);
+        m.terminate(b, Term::Ret);
+        m.optimise(FOLD);
+        let stored: Vec<V> = m.blocks[b]
+            .body
+            .iter()
+            .filter_map(|&i| match m.insts[i as usize].op {
+                Op::Store(_, v) => Some(v),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(m.int_value(stored[0]), Some(-0x7fff));
+        assert_eq!(m.int_value(stored[1]), Some(-1));
+        assert!(m.usage().native_low_precision);
     }
 
     #[test]

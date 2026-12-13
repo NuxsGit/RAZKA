@@ -2833,6 +2833,20 @@ pub fn host_is_rdna2() -> bool {
     HOST_RDNA2.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static HOST_RDNA4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tells the translator and host policies whether the adapter is a Navi 4x
+/// (RDNA 4) card ([`super::rdna4_device`]). Kept separate from RDNA 2 so
+/// existing AMD fallbacks remain selected on older families.
+pub fn set_host_rdna4(on: bool) {
+    HOST_RDNA4.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether [`set_host_rdna4`] identified the host GPU as RDNA 4.
+pub fn host_is_rdna4() -> bool {
+    HOST_RDNA4.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A switch that is on for AMD hosts and off for others unless `name` says `0` or `1`.
 fn amd_switch(name: &str) -> bool {
     match std::env::var(name).ok().as_deref().map(str::trim) {
@@ -2842,12 +2856,28 @@ fn amd_switch(name: &str) -> bool {
     }
 }
 
+/// Resolves the integer workaround independently of process globals for tests.
+fn plain_ints_for(setting: Option<&str>, amd: bool, rdna4_profile: bool) -> bool {
+    match setting.map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        // The amdxc64 crash was observed on RDNA 3. RDNA 4 uses the native
+        // DXIL integer forms unless the workaround is explicitly requested.
+        _ => amd && !rdna4_profile,
+    }
+}
+
 /// `LARP_PLAIN_INTS`: bit fields, 24-bit multiply-adds and high products as shifts, masks and
 /// 64-bit multiplies (as larp writes them), not as `Ubfe`, `Ibfe`, `UMad`, `IMad`, `UMul`
 /// and `IMul`: with those, `amdxc64` crashed compiling the ray tracing resolve programs
-/// (`+0xe8f875`, a write to `0x2000000c`; RX 7900 XTX).
+/// (`+0xe8f875`, a write to `0x2000000c`; RX 7900 XTX). The default stays on for older AMD
+/// families and turns off with the RDNA 4 profile; an explicit `1` or `0` always wins.
 pub fn plain_ints_enabled() -> bool {
-    amd_switch("LARP_PLAIN_INTS")
+    plain_ints_for(
+        std::env::var("LARP_PLAIN_INTS").ok().as_deref(),
+        host_is_amd(),
+        super::rdna4::enabled(),
+    )
 }
 
 /// `LARP_COHERENT_VIEWS` (larp #1119): the UAVs of a compute program that hands data between
@@ -3422,6 +3452,74 @@ pub(super) fn early_depth(io: &StageIo, outputs: &[SigElement]) -> bool {
     db_shader_control & DEPTH_BEFORE_SHADER != 0
         && db_shader_control & EXPORTS == 0
         && !outputs.iter().any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20))
+}
+
+/// Low 16 bits of `bits` as an LLVM `half`, applying GFX10 abs/neg as
+/// sign-bit operations so NaN payloads are never quieted by arithmetic.
+fn native_half_bits(m: &mut Module, c: usize, bits: V, abs: bool, neg: bool) -> V {
+    let i16t = m.int(16);
+    let mut x = m.cast(c, Cast::Trunc, bits, i16t);
+    if abs {
+        let magnitude = m.int_const(i16t, 0x7fff);
+        x = m.bin(c, Bin::And, x, magnitude);
+    }
+    if neg {
+        let sign = m.int_const(i16t, -0x8000);
+        x = m.bin(c, Bin::Xor, x, sign);
+    }
+    let half = m.half();
+    m.cast(c, Cast::Bitcast, x, half)
+}
+
+fn native_fmad(s: &mut Shader, c: usize, a: V, b: V, acc: V) -> V {
+    let half = s.m.half();
+    s.op(c, "tertiary.f16", Attr::ReadNone, half, 46, &[a, b, acc])
+}
+
+/// DXIL FMax/FMin on `half`, retaining the console's signed-zero rule when
+/// the general FAST_FP relaxation is disabled.
+fn native_max_min(s: &mut Shader, c: usize, max: bool, a: V, b: V, fast_fp: bool) -> V {
+    let half = s.m.half();
+    let r = s.op(
+        c,
+        "binary.f16",
+        Attr::ReadNone,
+        half,
+        if max { 35 } else { 36 },
+        &[a, b],
+    );
+    if fast_fp {
+        return r;
+    }
+    let i16t = s.m.int(16);
+    let ia = s.m.cast(c, Cast::Bitcast, a, i16t);
+    let ib = s.m.cast(c, Cast::Bitcast, b, i16t);
+    let either = s.m.bin(c, Bin::Or, ia, ib);
+    let magnitude = s.m.int_const(i16t, 0x7fff);
+    let either = s.m.bin(c, Bin::And, either, magnitude);
+    let zero = s.m.int_const(i16t, 0);
+    let zeros = s.m.cmp(c, pred::EQ, either, zero);
+    let sign = s.m.bin(c, if max { Bin::And } else { Bin::Or }, ia, ib);
+    let signed = s.m.cast(c, Cast::Bitcast, sign, half);
+    s.m.select(c, zeros, signed, r)
+}
+
+/// Applies VOP output modifiers in half precision and returns the result in
+/// the low 16 bits of an i32 for `write_half`/packed register writes.
+fn native_half_result(s: &mut Shader, c: usize, mut f: V, omod: u8, clamp: bool) -> V {
+    let half = s.m.half();
+    if omod != 0 {
+        let factor = [0x3c00u16, 0x4000, 0x4400, 0x3800][usize::from(omod)];
+        let k = s.m.f16(factor);
+        f = s.m.bin(c, Bin::Mul, f, k);
+    }
+    if clamp {
+        f = s.op(c, "unary.f16", Attr::ReadNone, half, 7, &[f]);
+    }
+    s.flags |= flags::NATIVE_LOW_PRECISION;
+    let i16t = s.m.int(16);
+    let bits = s.m.cast(c, Cast::Bitcast, f, i16t);
+    s.m.cast(c, Cast::ZExt, bits, s.t.i32)
 }
 
 impl<'a> Lower<'a> {
@@ -12461,6 +12559,69 @@ impl<'a> Lower<'a> {
         Ok(f)
     }
 
+    /// Native DXIL half arithmetic is used only where the console's MODE is
+    /// proven round-to-nearest-even. Under RTZ (or an unknown joined MODE),
+    /// the explicit narrowing path below remains authoritative.
+    fn native_fp16(&self) -> bool {
+        super::rdna4::enabled() && self.mode16 == Some(0)
+    }
+
+    fn native_half_bits(&mut self, bits: V, abs: bool, neg: bool) -> V {
+        native_half_bits(&mut self.s.m, self.cur, bits, abs, neg)
+    }
+
+    fn native_half_fsrc(&mut self, inst: &Inst, k: usize) -> Result<V, Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let bits = self.half_src(inst, k)?;
+        Ok(self.native_half_bits(bits, v.abs >> k & 1 != 0, v.neg >> k & 1 != 0))
+    }
+
+    fn native_packed_fsrc(&mut self, inst: &Inst, k: usize, high: bool) -> Result<V, Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let bits = self.packed_src(inst, k, high, true)?;
+        let neg = if high { v.neg_hi } else { v.neg };
+        Ok(self.native_half_bits(bits, false, neg >> k & 1 != 0))
+    }
+
+    fn native_half_accumulator(&mut self, inst: &Inst) -> Result<V, Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let Some(Operand::Vector { reg, .. }) = v.dst else {
+            return Err("an accumulator");
+        };
+        let c = self.cur;
+        let mut x = self.i32_of(inst.read(Reg::V(reg)).ok_or("an accumulator")?)?;
+        if v.opsel >> 3 & 1 != 0 {
+            let k16 = self.s.m.i32(16);
+            x = self.s.m.bin(c, Bin::LShr, x, k16);
+        }
+        let mask = self.s.m.i32(0xffff);
+        let x = self.s.m.bin(c, Bin::And, x, mask);
+        Ok(self.native_half_bits(x, false, false))
+    }
+
+    fn native_fmad(&mut self, a: V, b: V, acc: V) -> V {
+        native_fmad(&mut self.s, self.cur, a, b, acc)
+    }
+
+    /// DXIL FMax/FMin on `half`, retaining the console's signed-zero rule
+    /// when the general FAST_FP relaxation is disabled.
+    fn native_max_min(&mut self, max: bool, a: V, b: V) -> V {
+        let fast_fp = self.fast_fp();
+        native_max_min(&mut self.s, self.cur, max, a, b, fast_fp)
+    }
+
+    /// Applies VOP output modifiers in half precision and returns the result
+    /// in the low 16 bits of an i32 for `write_half`/packed register writes.
+    fn native_half_result(&mut self, f: V, omod: u8, clamp: bool) -> V {
+        native_half_result(&mut self.s, self.cur, f, omod, clamp)
+    }
+
     /// Writes a 16-bit result (low bits of `x`) into the destination's low
     /// half, or its high half with op_sel bit 3 (or an SDWA WORD_1 select);
     /// the other half is kept (GFX10).
@@ -12586,6 +12747,42 @@ impl<'a> Lower<'a> {
         if name == "v_cvt_f32_f16" {
             let f = self.half_fsrc(inst, 0)?;
             return self.write_f(inst, f, guard);
+        }
+        // Scaling by 1, 2 or 4 commutes with the half rounding. Scaling an
+        // already-rounded subnormal by 0.5 can round a second time across a
+        // tie; keep the f32 path, which applies omod before the one narrowing.
+        let native_omod = v.omod != 3;
+        if self.native_fp16() && native_omod && float2.contains(&name) {
+            let a = self.native_half_fsrc(inst, 0)?;
+            let b = self.native_half_fsrc(inst, 1)?;
+            let r = match name {
+                "v_add_f16" => self.s.m.bin(c, Bin::Add, a, b),
+                "v_sub_f16" => self.s.m.bin(c, Bin::Sub, a, b),
+                "v_subrev_f16" => self.s.m.bin(c, Bin::Sub, b, a),
+                "v_mul_f16" => self.s.m.bin(c, Bin::Mul, a, b),
+                "v_max_f16" => self.native_max_min(true, a, b),
+                _ => self.native_max_min(false, a, b),
+            };
+            let h = self.native_half_result(r, v.omod, v.clamp);
+            return self.write_half(inst, h, guard);
+        }
+        if self.native_fp16()
+            && native_omod
+            && matches!(
+                name,
+                "v_fma_f16" | "v_fmac_f16" | "v_mad_f16" | "v_mac_f16"
+            )
+        {
+            let a = self.native_half_fsrc(inst, 0)?;
+            let b = self.native_half_fsrc(inst, 1)?;
+            let acc = if matches!(name, "v_fmac_f16" | "v_mac_f16") {
+                self.native_half_accumulator(inst)?
+            } else {
+                self.native_half_fsrc(inst, 2)?
+            };
+            let r = self.native_fmad(a, b, acc);
+            let h = self.native_half_result(r, v.omod, v.clamp);
+            return self.write_half(inst, h, guard);
         }
         let float_result = |l: &mut Self, mut f: V| -> Result<(), Why> {
             match v.omod {
@@ -12882,8 +13079,29 @@ impl<'a> Lower<'a> {
         Ok(self.s.m.bin(c, Bin::And, x, m))
     }
 
+    fn write_packed_words(
+        &mut self,
+        inst: &Inst,
+        halves: [V; 2],
+        guard: Option<V>,
+    ) -> Result<(), Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let c = self.cur;
+        let k16 = self.s.m.i32(16);
+        let hi = self.s.m.bin(c, Bin::Shl, halves[1], k16);
+        let r = self.s.m.bin(c, Bin::Or, halves[0], hi);
+        let Some(Operand::Vector { reg, .. }) = v.dst else {
+            return Err("a packed result outside a VGPR");
+        };
+        self.write(inst, Reg::V(reg), r, guard);
+        Ok(())
+    }
+
     /// Packed 16-bit operations (`v_pk_*`): each half computed as the
-    /// 16-bit operation does, f16 through f32 as in [`Self::valu16`].
+    /// 16-bit operation does, natively on the RDNA 4 profile and otherwise
+    /// with f16 through f32 as in [`Self::valu16`].
     fn packed16(&mut self, inst: &Inst, op: &str, guard: Option<V>) -> Result<(), Why> {
         let Fields::Valu(v) = &inst.fields else {
             unreachable!()
@@ -12900,6 +13118,70 @@ impl<'a> Lower<'a> {
             return Err("modifiers on a packed integer operation");
         }
         let c = self.cur;
+        if float
+            && self.native_fp16()
+            && matches!(op, "fma_f16" | "add_f16" | "mul_f16" | "min_f16" | "max_f16")
+        {
+            let mut halves = [V::Const(0); 2];
+            for (slot, high) in [false, true].into_iter().enumerate() {
+                let mut xs = [V::Const(0); 3];
+                for (k, x) in xs.iter_mut().take(n).enumerate() {
+                    *x = self.native_packed_fsrc(inst, k, high)?;
+                }
+                let r = match op {
+                    "add_f16" => self.s.m.bin(c, Bin::Add, xs[0], xs[1]),
+                    "mul_f16" => self.s.m.bin(c, Bin::Mul, xs[0], xs[1]),
+                    "max_f16" => self.native_max_min(true, xs[0], xs[1]),
+                    "min_f16" => self.native_max_min(false, xs[0], xs[1]),
+                    _ => self.native_fmad(xs[0], xs[1], xs[2]),
+                };
+                halves[slot] = self.native_half_result(r, 0, v.clamp);
+            }
+            return self.write_packed_words(inst, halves, guard);
+        }
+        if !float && super::rdna4::enabled() {
+            let i16t = self.s.m.int(16);
+            let k15 = self.s.m.int_const(i16t, 15);
+            self.s.flags |= flags::NATIVE_LOW_PRECISION;
+            let mut halves = [V::Const(0); 2];
+            for (slot, high) in [false, true].into_iter().enumerate() {
+                let mut xs = [V::Const(0); 3];
+                for (k, x) in xs.iter_mut().take(n).enumerate() {
+                    let bits = self.packed_src(inst, k, high, false)?;
+                    *x = self.s.m.cast(c, Cast::Trunc, bits, i16t);
+                }
+                let r = match op {
+                    "add_u16" | "add_i16" => self.s.m.bin(c, Bin::Add, xs[0], xs[1]),
+                    "sub_u16" | "sub_i16" => self.s.m.bin(c, Bin::Sub, xs[0], xs[1]),
+                    "mul_lo_u16" => self.s.m.bin(c, Bin::Mul, xs[0], xs[1]),
+                    "mad_u16" | "mad_i16" => {
+                        let m = self.s.m.bin(c, Bin::Mul, xs[0], xs[1]);
+                        self.s.m.bin(c, Bin::Add, m, xs[2])
+                    }
+                    "lshlrev_b16" | "lshrrev_b16" | "ashrrev_i16" => {
+                        let sh = self.s.m.bin(c, Bin::And, xs[0], k15);
+                        let shift = match op {
+                            "lshlrev_b16" => Bin::Shl,
+                            "lshrrev_b16" => Bin::LShr,
+                            _ => Bin::AShr,
+                        };
+                        self.s.m.bin(c, shift, xs[1], sh)
+                    }
+                    _ => {
+                        let predicate = match op {
+                            "max_u16" => pred::IUGT,
+                            "min_u16" => pred::IULT,
+                            "max_i16" => pred::SGT,
+                            _ => pred::SLT,
+                        };
+                        let take_a = self.s.m.cmp(c, predicate, xs[0], xs[1]);
+                        self.s.m.select(c, take_a, xs[0], xs[1])
+                    }
+                };
+                halves[slot] = self.s.m.cast(c, Cast::ZExt, r, self.s.t.i32);
+            }
+            return self.write_packed_words(inst, halves, guard);
+        }
         let f32t = self.s.t.f32;
         let mut halves = Vec::new();
         for high in [false, true] {
@@ -12984,14 +13266,7 @@ impl<'a> Lower<'a> {
             let m = self.s.m.i32(0xFFFF);
             halves.push(self.s.m.bin(c, Bin::And, r, m));
         }
-        let k16 = self.s.m.i32(16);
-        let hi = self.s.m.bin(c, Bin::Shl, halves[1], k16);
-        let r = self.s.m.bin(c, Bin::Or, halves[0], hi);
-        let Some(Operand::Vector { reg, .. }) = v.dst else {
-            return Err("a packed result outside a VGPR");
-        };
-        self.write(inst, Reg::V(reg), r, guard);
-        Ok(())
+        self.write_packed_words(inst, [halves[0], halves[1]], guard)
     }
 
     fn integer(&mut self, inst: &Inst, name: &'static str) -> Result<V, Why> {
@@ -16653,6 +16928,13 @@ mod int_image_load_tests {
     pub(super) const fn vop3(op: u16, vdst: u8, src0: u16, src1: u16, src2: u16) -> [u32; 2] {
         [
             0x35 << 26 | (op as u32 & 0x3FF) << 16 | vdst as u32,
+            (src2 as u32 & 0x1FF) << 18 | (src1 as u32 & 0x1FF) << 9 | (src0 as u32 & 0x1FF),
+        ]
+    }
+
+    pub(super) const fn vop3p(op: u16, vdst: u8, src0: u16, src1: u16, src2: u16) -> [u32; 2] {
+        [
+            0x33 << 26 | (op as u32 & 0x7F) << 16 | vdst as u32,
             (src2 as u32 & 0x1FF) << 18 | (src1 as u32 & 0x1FF) << 9 | (src0 as u32 & 0x1FF),
         ]
     }

@@ -52,7 +52,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
 use crate::host::{HostList, host};
 
-/// `LARP_OBJECT_DIRECT=1` (opt-in, default off): buffer objects written in place.
+/// `LARP_OBJECT_DIRECT` (`auto`, `on`, `off`): buffer objects written in place.
 mod objdirect;
 
 /// `LARP_OBJECT_DIRECT`'s line with the frame line, when in use.

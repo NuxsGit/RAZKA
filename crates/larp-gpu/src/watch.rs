@@ -538,13 +538,191 @@ fn trim_found(found: &mut Vec<usize>, stale: &mut u32) {
     }
 }
 
-/// Ranges of one submission closer than this are asked about together:
-/// walking the pages between them costs less than another kernel call (a
-/// call that resets written pages costs 30-70 microseconds whatever the
-/// range).
+/// Unverified gaps no wider than this are walked with `VirtualQuery` and
+/// asked about together when every page belongs to the same reservation.
+/// A range whose whole allocation QVMI proved private and committed needs
+/// no per-gap walk and is bounded only by [`AHEAD_MAX`].
 const AHEAD_GAP: usize = (8 << 20) / PAGE;
 /// The most one asking covers (its answer needs 8 bytes per 4 KiB page).
 const AHEAD_MAX: usize = (1 << 30) / PAGE;
+
+/// One whole input piece whose pages all belong to `reservation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WatchedPiece {
+    first: usize,
+    last: usize,
+    reservation: usize,
+    /// QVMI proved the entire allocation private and committed, so the
+    /// spaces between pieces need no `VirtualQuery` walk.
+    whole: bool,
+}
+
+#[derive(Clone, Copy)]
+struct VmSpan {
+    start: usize,
+    end: usize,
+    reservation: Option<usize>,
+    whole: bool,
+}
+
+/// Per-asking snapshot of allocation metadata. Many host copies live in a
+/// handful of console reservations: caching whole QVMI allocations and
+/// `VirtualQuery` spans turns thousands of address classifications into a
+/// few VM calls without retaining stale mappings across submissions.
+#[derive(Default)]
+struct ReservationMap {
+    spans: BTreeMap<usize, VmSpan>,
+    allocations: BTreeMap<usize, Option<(usize, usize)>>,
+}
+
+impl ReservationMap {
+    /// A private allocation with no reserved holes or embedded views can be
+    /// crossed in one `GetWriteWatch` call, even if its pages' protections
+    /// differ. QVMI reports no write-watch bit; `ask_kernel` remains the
+    /// final authority and `ask_run` bisects an allocation without it.
+    fn whole_allocation(&mut self, base: usize) -> Option<(usize, usize)> {
+        const PRIVATE_AND_MAPPED: u32 = 0x3f;
+        const PRIVATE: u32 = 1;
+        *self.allocations.entry(base).or_insert_with(|| {
+            let info = crate::vmcalls::timed(
+                || crate::vmquery::allocation_info(base),
+                |_| crate::vmcalls::Vm::Query,
+            )?;
+            let end = base.checked_add(info.RegionSize)?;
+            // SAFETY: a successful query initialized the flags union.
+            let flags = unsafe { info.Anonymous.Flags };
+            (info.AllocationBase as usize == base
+                && info.RegionSize != 0
+                && info.CommitSize == info.RegionSize
+                && flags & PRIVATE_AND_MAPPED == PRIVATE)
+                .then_some((base, end))
+        })
+    }
+
+    fn span(&mut self, at: usize) -> Option<VmSpan> {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, VirtualQuery,
+        };
+        if let Some((_, span)) = self.spans.range(..=at).next_back()
+            && at < span.end
+        {
+            return Some(*span);
+        }
+        // SAFETY: plain data filled in by the query.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let queried = crate::vmcalls::timed(
+            // SAFETY: a valid out pointer of the right size in this process.
+            || unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) },
+            |_| crate::vmcalls::Vm::Query,
+        );
+        if queried == 0 {
+            return None;
+        }
+        let start = info.BaseAddress as usize;
+        let end = start.checked_add(info.RegionSize)?;
+        if start > at || end <= at {
+            return None;
+        }
+        let base = info.AllocationBase as usize;
+        let private = info.State == MEM_COMMIT && info.Type == MEM_PRIVATE && base != 0;
+        let whole = private
+            .then(|| self.whole_allocation(base))
+            .flatten()
+            .filter(|&(first, last)| first <= at && at < last);
+        let span = if let Some((start, end)) = whole {
+            VmSpan { start, end, reservation: Some(base), whole: true }
+        } else {
+            VmSpan {
+                start,
+                end,
+                reservation: private.then_some(base),
+                whole: false,
+            }
+        };
+        // A concurrent mapping change can make a newer whole-allocation
+        // answer overlap an older sub-region cached earlier in this asking.
+        self.spans.retain(|_, old| old.end <= span.start || old.start >= span.end);
+        self.spans.insert(span.start, span);
+        Some(span)
+    }
+
+    /// Whether every byte of `[start, end)` is committed `MEM_PRIVATE` in
+    /// `base`; also returns whether QVMI proved the whole allocation so.
+    fn committed(&mut self, base: usize, start: usize, end: usize) -> Option<bool> {
+        let mut at = start;
+        let mut whole = true;
+        while at < end {
+            let span = self.span(at)?;
+            if span.reservation != Some(base) {
+                return None;
+            }
+            whole &= span.whole;
+            at = span.end.min(end);
+        }
+        Some(whole)
+    }
+
+    /// Classifies a complete page range. A range crossing a reservation,
+    /// view, placeholder or free hole is left whole to `writes`, rather than
+    /// partially covered in `AHEAD` and asked a second time.
+    fn classify(&mut self, first: usize, last: usize) -> Option<WatchedPiece> {
+        let start = first.checked_mul(PAGE)?;
+        let end = last.checked_mul(PAGE)?;
+        let reservation = self.span(start)?.reservation?;
+        let whole = self.committed(reservation, start, end)?;
+        Some(WatchedPiece { first, last, reservation, whole })
+    }
+
+    fn same_reservation(&mut self, base: usize, first: usize, last: usize) -> bool {
+        if first >= last {
+            return true;
+        }
+        let (Some(start), Some(end)) = (first.checked_mul(PAGE), last.checked_mul(PAGE)) else {
+            return false;
+        };
+        self.committed(base, start, end).is_some()
+    }
+}
+
+/// Calls `run` for each batchable run of sorted pieces. QVMI-verified pieces
+/// of one reservation coalesce up to `AHEAD_MAX`; otherwise only validated
+/// gaps up to `AHEAD_GAP` coalesce. Two reservations never share a call.
+fn for_each_reservation_run(
+    pieces: &[WatchedPiece],
+    mut same_reservation: impl FnMut(usize, usize, usize) -> bool,
+    mut run: impl FnMut(&[WatchedPiece]),
+) {
+    let mut i = 0;
+    while i < pieces.len() {
+        let first = pieces[i].first;
+        let reservation = pieces[i].reservation;
+        let mut last = pieces[i].last;
+        let mut whole = pieces[i].whole;
+        let mut k = i + 1;
+        while k < pieces.len() {
+            let next = pieces[k];
+            if next.reservation != reservation || next.last.max(last) - first > AHEAD_MAX {
+                break;
+            }
+            if next.first > last {
+                let join = if whole && next.whole {
+                    true
+                } else {
+                    next.first - last <= AHEAD_GAP
+                        && same_reservation(reservation, last, next.first)
+                };
+                if !join {
+                    break;
+                }
+            }
+            last = last.max(next.last);
+            whole &= next.whole;
+            k += 1;
+        }
+        run(&pieces[i..k]);
+        i = k;
+    }
+}
 
 /// Asks the kernel about many ranges `(start, end)` at once, before the
 /// [`writes`] of each: ranges close together are one asking, and `writes`
@@ -592,31 +770,36 @@ fn ask_ahead_ranges(ranges: &[(usize, usize)], allow_singletons: bool) -> Vec<(u
         return Vec::new();
     }
     pieces.sort_unstable();
-    let mut covered = Vec::new();
-    let mut i = 0;
-    while i < pieces.len() {
-        let first = pieces[i].0;
-        let mut last = pieces[i].1;
-        let mut k = i + 1;
-        while k < pieces.len()
-            && pieces[k].0 <= last + AHEAD_GAP
-            && last.max(pieces[k].1) - first <= AHEAD_MAX
-        {
-            last = last.max(pieces[k].1);
-            k += 1;
+    let mut reservations = ReservationMap::default();
+    let mut watched = Vec::with_capacity(pieces.len());
+    for (first, last) in pieces {
+        if let Some(piece) = reservations.classify(first, last) {
+            watched.push(piece);
+        } else {
+            // A view, placeholder, free hole, or a piece crossing their
+            // boundary: `writes` handles the original range as before.
+            crate::vmcalls::spared();
         }
-        if k - i >= 2 {
-            ask_run(&pieces[i..k], &mut covered);
-        }
-        i = k;
     }
+    let mut covered = Vec::new();
+    for_each_reservation_run(
+        &watched,
+        |base, first, last| reservations.same_reservation(base, first, last),
+        |run| {
+            if run.len() >= 2 {
+                ask_run(run, &mut covered);
+            }
+        },
+    );
     merge_page_intervals(&mut covered);
     if allow_singletons {
         // A failed batch can leave uncovered ranges when it splits down
         // to individual pieces. Ask about those once for the submission.
-        for (first, last) in pieces {
-            if !ahead_contains(&covered, first, last) && ask_kernel(first, last) {
-                covered.push((first, last));
+        for piece in watched {
+            if !ahead_contains(&covered, piece.first, piece.last)
+                && ask_kernel(piece.first, piece.last)
+            {
+                covered.push((piece.first, piece.last));
                 merge_page_intervals(&mut covered);
             }
         }
@@ -721,12 +904,12 @@ pub(crate) fn wrote(at: usize, len: usize) {
 /// One kernel asking for `pieces` (page ranges in order); by halves if it
 /// fails, as a run across two reservations or into memory that is not
 /// write-watched does. A piece alone is left to [`writes`].
-fn ask_run(pieces: &[(usize, usize)], covered: &mut Vec<(usize, usize)>) {
+fn ask_run(pieces: &[WatchedPiece], covered: &mut Vec<(usize, usize)>) {
     if pieces.len() < 2 {
         return;
     }
-    let first = pieces[0].0;
-    let last = pieces.iter().map(|p| p.1).max().unwrap_or(first);
+    let first = pieces[0].first;
+    let last = pieces.iter().map(|p| p.last).max().unwrap_or(first);
     if ask_kernel(first, last) {
         covered.push((first, last));
         return;
@@ -3417,6 +3600,175 @@ mod watch_tests {
             vec![(first, 12, 11, u16::MAX), (first + 1, 14, 13, u16::MAX)]
         );
         journal_clear_range(first, last);
+    }
+
+    fn synthetic_piece(first: usize, last: usize, reservation: usize, whole: bool) -> WatchedPiece {
+        WatchedPiece { first, last, reservation, whole }
+    }
+
+    #[test]
+    fn reservation_batches_never_cross_allocations_or_unvalidated_gaps() {
+        let first = 0x5000usize;
+        let far = first + (32 << 20) / PAGE;
+        assert!(far - first > AHEAD_GAP);
+        let verified = [
+            synthetic_piece(first, first + 2, 0x100000, true),
+            synthetic_piece(far, far + 2, 0x100000, true),
+        ];
+        let mut runs = Vec::new();
+        for_each_reservation_run(&verified, |_, _, _| unreachable!("QVMI verified the gap"), |r| {
+            runs.push((r[0].first, r[r.len() - 1].last, r.len()));
+        });
+        assert_eq!(runs, [(first, far + 2, 2)]);
+
+        let separate = [
+            synthetic_piece(first, first + 2, 0x100000, true),
+            synthetic_piece(first + 4, first + 6, 0x200000, true),
+        ];
+        let mut separate_runs = Vec::new();
+        for_each_reservation_run(&separate, |_, _, _| true, |r| {
+            separate_runs.push((r[0].reservation, r.len()));
+        });
+        assert_eq!(separate_runs, [(0x100000, 1), (0x200000, 1)]);
+
+        let unverified = [
+            synthetic_piece(first, first + 2, 0x100000, false),
+            synthetic_piece(first + 8, first + 10, 0x100000, false),
+        ];
+        let mut unverified_runs = Vec::new();
+        for_each_reservation_run(&unverified, |_, _, _| false, |r| {
+            unverified_runs.push((r[0].first, r.len()));
+        });
+        assert_eq!(unverified_runs, [(first, 1), (first + 8, 1)]);
+        unverified_runs.clear();
+        for_each_reservation_run(&unverified, |_, _, _| true, |r| {
+            unverified_runs.push((r[0].first, r.len()));
+        });
+        assert_eq!(unverified_runs, [(first, 2)]);
+
+        let distant = [
+            synthetic_piece(first, first + 2, 0x100000, true),
+            synthetic_piece(first + AHEAD_MAX + 2, first + AHEAD_MAX + 4, 0x100000, true),
+        ];
+        let mut distant_runs = Vec::new();
+        for_each_reservation_run(&distant, |_, _, _| unreachable!("over AHEAD_MAX"), |r| {
+            distant_runs.push((r[0].first, r.len()));
+        });
+        assert_eq!(distant_runs, [(first, 1), (first + AHEAD_MAX + 2, 1)]);
+    }
+
+    struct WriteWatchAllocation {
+        base: usize,
+        len: usize,
+    }
+
+    impl WriteWatchAllocation {
+        fn new(len: usize) -> Self {
+            use windows_sys::Win32::System::Memory::{
+                MEM_COMMIT, MEM_RESERVE, MEM_WRITE_WATCH, PAGE_READWRITE, VirtualAlloc,
+            };
+            // SAFETY: allocates a new private write-watched reservation.
+            let at = unsafe {
+                VirtualAlloc(
+                    std::ptr::null(),
+                    len,
+                    MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
+                    PAGE_READWRITE,
+                )
+            };
+            assert!(!at.is_null(), "VirtualAlloc(MEM_WRITE_WATCH) failed");
+            Self { base: at as usize, len }
+        }
+    }
+
+    impl Drop for WriteWatchAllocation {
+        fn drop(&mut self) {
+            use windows_sys::Win32::System::Memory::{MEM_RELEASE, VirtualFree};
+            ask_once_end();
+            journal_clear_range(self.base / PAGE, (self.base + self.len).div_ceil(PAGE));
+            // SAFETY: this test owns the whole reservation and its base.
+            unsafe { VirtualFree(self.base as *mut _, 0, MEM_RELEASE) };
+        }
+    }
+
+    #[test]
+    fn distant_pages_of_one_write_watch_reservation_stay_covered() {
+        let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let allocation = WriteWatchAllocation::new(32 << 20);
+        let near = allocation.base;
+        let far = near + (24 << 20);
+        let ranges = [(near, near + PAGE), (far, far + PAGE)];
+        let mut map = ReservationMap::default();
+        let a = map.classify(near / PAGE, (near + PAGE) / PAGE).expect("write-watched range");
+        let b = map.classify(far / PAGE, (far + PAGE) / PAGE).expect("distant range");
+        assert_eq!(a.reservation, b.reservation);
+        let mut batches = 0;
+        for_each_reservation_run(
+            &[a, b],
+            |base, first, last| map.same_reservation(base, first, last),
+            |run| batches += usize::from(run.len() >= 2),
+        );
+        if a.whole && b.whole {
+            assert_eq!(batches, 1, "QVMI-verified distant ranges must share one asking");
+        }
+
+        journal_clear_range(near / PAGE, (far + PAGE).div_ceil(PAGE));
+        // SAFETY: both pages belong to the live writable test reservation.
+        unsafe {
+            (near as *mut u8).write_volatile(0x5a);
+            (far as *mut u8).write_volatile(0xa5);
+        }
+        ask_once(&ranges);
+        let mut near_writes = Vec::new();
+        let mut far_writes = Vec::new();
+        assert!(writes_into(near, near + PAGE, &mut near_writes).is_some());
+        assert!(writes_into(far, far + PAGE, &mut far_writes).is_some());
+        ask_once_end();
+        assert!(near_writes.iter().any(|&(page, _)| page == near / PAGE));
+        assert!(far_writes.iter().any(|&(page, _)| page == far / PAGE));
+    }
+
+    #[test]
+    fn neighboring_write_watch_allocations_are_asked_separately() {
+        let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let allocations = [WriteWatchAllocation::new(2 * PAGE), WriteWatchAllocation::new(2 * PAGE)];
+        let mut map = ReservationMap::default();
+        let mut pieces: Vec<_> = allocations
+            .iter()
+            .map(|a| map.classify(a.base / PAGE, (a.base + PAGE) / PAGE).expect("watched page"))
+            .collect();
+        pieces.sort_unstable_by_key(|p| p.first);
+        assert_ne!(pieces[0].reservation, pieces[1].reservation);
+        let mut grouped = 0;
+        let mut singleton_runs = 0;
+        for_each_reservation_run(
+            &pieces,
+            |base, first, last| map.same_reservation(base, first, last),
+            |run| {
+                grouped += usize::from(run.len() >= 2);
+                singleton_runs += usize::from(run.len() == 1);
+            },
+        );
+        assert_eq!((grouped, singleton_runs), (0, 2));
+    }
+
+    #[test]
+    fn reservation_metadata_rejects_views_and_reserved_placeholders() {
+        let _guard = WATCH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use windows_sys::Win32::System::Memory::{
+            MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        let view = MappedView::new(2);
+        let mut map = ReservationMap::default();
+        assert_eq!(map.classify(view.base / PAGE, (view.base + view.len) / PAGE), None);
+
+        // SAFETY: reserve, but deliberately do not commit, two console pages.
+        let reserved = unsafe { VirtualAlloc(std::ptr::null(), 2 * PAGE, MEM_RESERVE, PAGE_READWRITE) };
+        assert!(!reserved.is_null());
+        let base = reserved as usize;
+        assert_eq!(map.classify(base / PAGE, (base + 2 * PAGE) / PAGE), None);
+        // SAFETY: release the test's whole reservation by its original base.
+        unsafe { VirtualFree(reserved, 0, MEM_RELEASE) };
     }
 
     #[test]

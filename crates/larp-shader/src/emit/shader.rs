@@ -263,6 +263,10 @@ pub const USER_ZERO: u32 = 0x10a;
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {
     pub const RAW_BUFFERS: u64 = 1 << 4;
+    /// DXIL LowPrecisionPresent + UseNativeLowPrecision (SM 6.2 native half).
+    pub const NATIVE_LOW_PRECISION: u64 = (1 << 5) | (1 << 23);
+    /// DXC `ShaderFeatureInfo_NativeLowPrecision` in the container's `SFI0`.
+    pub const NATIVE_LOW_PRECISION_FEATURE: u64 = 1 << 18;
     pub const DOUBLES: u64 = 1 << 2;
     /// ForceEarlyDepthStencil (no `SFI0` bit).
     pub const EARLY_DEPTH: u64 = 1 << 3;
@@ -891,6 +895,7 @@ impl Shader {
                 (flags::ROVS, used.rovs),
                 (flags::WAVE_OPS, used.wave_ops),
                 (flags::INT64, used.int64),
+                (flags::NATIVE_LOW_PRECISION, used.native_low_precision),
                 (flags::TYPED_UAV_LOADS, used.typed_uav_loads),
                 (flags::RESOURCE_HEAP, used.heap_views),
                 (flags::SAMPLER_HEAP, used.heap_samplers),
@@ -1231,6 +1236,9 @@ impl Shader {
         let mut features = 0u64;
         if self.flags & flags::DOUBLES != 0 {
             features |= 0x1;
+        }
+        if self.flags & flags::NATIVE_LOW_PRECISION != 0 {
+            features |= flags::NATIVE_LOW_PRECISION_FEATURE;
         }
         if self.flags & flags::STENCIL_REF != 0 {
             features |= 0x200;

@@ -236,8 +236,9 @@ fn build() -> &'static [u8; 32] {
             }
             hash.update(&[0]);
         }
-        // And which clean-up passes ran over the translated code.
+        // And which clean-up passes and RDNA 4 instruction families ran.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+        hash.update(&larp_shader::emit::rdna4::cache_key().to_le_bytes());
         *hash.finalize().as_bytes()
     })
 }
