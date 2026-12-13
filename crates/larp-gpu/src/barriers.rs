@@ -1351,6 +1351,7 @@ pub(crate) fn describe(count: u32, groups: *const u8, read: &Read, recorded: &st
 
 /// A wait of the layer's own: what follows it, and why.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)] // `Wait::Copy*` names what is waited on.
 pub(crate) enum Wait {
     /// Before a copy on the card (`crate::list` `copy_owned`, the texture
     /// and buffer copies of memory the GPU owns).

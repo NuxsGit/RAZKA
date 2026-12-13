@@ -230,6 +230,9 @@ fn resolve_xess_dir() -> Result<std::path::PathBuf, String> {
     )
 }
 
+// The `f!` macro serves every export at once; each `let` binding gives
+// the destination function-pointer type, so it cannot be named here.
+#[allow(clippy::missing_transmute_annotations)]
 fn load() -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,

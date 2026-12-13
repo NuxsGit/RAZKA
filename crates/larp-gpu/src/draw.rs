@@ -358,7 +358,7 @@ fn every_rebound_stride_table_lives_until_the_list_is_released() {
         let mut guard = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
         let picks = guard.get_or_insert_with(Default::default);
         for &at in &host_pointers {
-            picks.entry(at).or_insert_with(Picks::default);
+            picks.entry(at).or_default();
         }
     }
     drop(heaps);
@@ -1422,6 +1422,9 @@ fn reuse_built_vec<T>(v: &mut Vec<T>) {
 }
 
 #[derive(Default)]
+// Recycles boxed `Built` allocations (`recycle(Box<Built>)`); unboxing
+// would drop and reallocate the retained buffers the pool exists to keep.
+#[allow(clippy::vec_box)]
 struct BuiltPool {
     items: Vec<Box<Built>>,
     bytes: usize,
@@ -6759,6 +6762,9 @@ impl State {
     /// records. (The translator reads every view descriptor of a table
     /// through the stage's lists; such a stage reads samplers alone through
     /// its tables.)
+    // Trailing only without the `diagnostics` feature: with `diagnostics`
+    // the slow path below must not run after this fast path.
+    #[allow(clippy::needless_return)]
     fn mirror_sampler_used(&self, list: &HostList, used: &[UsedResource], compute: bool) {
         #[cfg(not(feature = "diagnostics"))]
         {
@@ -6804,6 +6810,9 @@ impl State {
         }
     }
 
+    // Trailing only without the `diagnostics` feature: with `diagnostics`
+    // the slow path below must not run after this fast path.
+    #[allow(clippy::needless_return)]
     fn sampler_tables(&self, list: &HostList, used: &[UsedResource], compute: bool) {
         #[cfg(feature = "diagnostics")]
         let _whole = {
@@ -10922,7 +10931,7 @@ mod lasts_tests {
         let mut built = Built::default();
         built.words.resize(4, 0);
         built.entries = vec![
-            0 | ((Lasts::Buffers as u32) << LASTS_SHIFT),
+            (Lasts::Buffers as u32) << LASTS_SHIFT,
             1 | ((Lasts::List as u32) << LASTS_SHIFT),
             2 | OWED | ((Lasts::Opening as u32) << LASTS_SHIFT),
         ];

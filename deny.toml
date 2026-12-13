@@ -29,6 +29,13 @@ allow = [
     "MPL-2.0",
     "GPL-3.0-or-later",
     "Unicode-3.0",
+    # target-lexicon (via cfg-expr/system-deps in the launcher's Linux GTK
+    # build graph): Apache-2.0 plus the LLVM exception, which explicitly
+    # allows relicensing/linking under other terms, GPLv3 included.
+    "Apache-2.0 WITH LLVM-exception",
+    # webpki-roots (Mozilla CA root certificate data used by reqwest/rustls):
+    # permissive data license, no copyleft, GPL-compatible.
+    "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.8
 # Targeted per-crate exceptions (exact SPDX expression + justification):

@@ -164,6 +164,9 @@ pub(crate) fn submission() -> Opened {
 }
 
 impl Drop for Opened {
+    // Explicit end-of-zone ordering matters in `tracy` builds, where
+    // these values implement `Drop`; in plain builds they do not.
+    #[allow(clippy::drop_non_drop)]
     fn drop(&mut self) {
         if !larp_tracy::ON {
             return;
@@ -178,6 +181,9 @@ impl Drop for Opened {
 }
 
 /// The next stage of a submission (or the next part of a place).
+// Explicit end-of-zone ordering matters in `tracy` builds, where
+// these values implement `Drop`; in plain builds they do not.
+#[allow(clippy::drop_non_drop)]
 pub(crate) fn to(place: Place) {
     if !larp_tracy::ON {
         return;

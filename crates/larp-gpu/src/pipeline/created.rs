@@ -877,6 +877,9 @@ impl Stream {
 }
 
 impl Listed {
+    // `GraphicsState` is thread-bound D3D state; the `Arc`/`Weak` pair only
+    // caches the decoded stream for its owner thread.
+    #[allow(clippy::arc_with_non_send_sync)]
     pub(crate) fn graphics(&self) -> Option<Arc<GraphicsState>> {
         let stream = self.state.as_ref()?;
         if let Some(state) = stream.decoded.borrow().upgrade() {

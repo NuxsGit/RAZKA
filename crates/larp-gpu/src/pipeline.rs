@@ -1182,6 +1182,9 @@ fn subobject(kind: u32) -> Option<(usize, Option<&'static str>)> {
 
 /// Device method: a pipeline from a stream; the shaders are kept, and the
 /// graphics state for the host pipeline.
+// `GraphicsState` is thread-bound D3D state; the `Arc` only shares
+// ownership with the state-object cache, never across threads.
+#[allow(clippy::arc_with_non_send_sync)]
 pub(crate) extern "system" fn create_stream(
     _: This,
     desc: *const StreamDesc,

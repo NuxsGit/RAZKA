@@ -823,6 +823,9 @@ static DECLARED: Mutex<Vec<(String, [u64; 3])>> = Mutex::new(Vec::new());
 /// Counts `what` for the program with this hash (as logs name it): in [`P`] if it is in the
 /// table, else (diagnostics builds) in [`DECLARED`]: a structure slot outside the table is
 /// one a replacement declares.
+// Trailing only without the `diagnostics` feature: with `diagnostics`
+// the accounting below must not run once `P` has counted the call.
+#[allow(clippy::needless_return)]
 fn count(hash: &str, what: usize) {
     if let Some(k) = u64::from_str_radix(hash, 16)
         .ok()
@@ -7181,7 +7184,7 @@ mod meshlet_bounds_tests {
             for &idx in indices {
                 buf.extend_from_slice(&idx.to_le_bytes());
             }
-            while buf.len() % 4 != 0 {
+            while !buf.len().is_multiple_of(4) {
                 buf.push(0);
             }
             let ib_bytes = (buf.len() - bias) as u32;

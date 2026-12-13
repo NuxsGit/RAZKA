@@ -86,6 +86,24 @@ jobs:
         working-directory: launcher
         run: pnpm install --frozen-lockfile
 
+      - name: Apply cargo fmt if needed (verify)
+        if: env.MODE == 'verify'
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -eq 0) { Write-Host 'rustfmt clean.'; exit 0 }
+          cargo fmt --all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'style: apply cargo fmt --all with rustfmt 1.98.1'
+          git pull --rebase origin $env:RAZKA_BRANCH
+          git push origin $env:RAZKA_BRANCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $global:LASTEXITCODE = 0
+          exit 0
+
       - name: Run cargo-deny 0.22.2 on both workspaces
         if: always()
         shell: pwsh
@@ -143,6 +161,28 @@ jobs:
           $global:LASTEXITCODE = 0
           exit 0
 
+      - name: Publish gate report to PR #3
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          try {
+            node .github/repair-report.mjs $env:RUNNER_TEMP $env:GITHUB_RUN_NUMBER $env:GITHUB_SHA $env:MODE $env:CLIPPY_EXIT $env:DENY_EXIT $env:CHECK_EXIT 0
+            $comments = Get-Content (Join-Path $env:RUNNER_TEMP 'report-comments.json') -Raw | ConvertFrom-Json
+            $i = 0
+            foreach ($c in @($comments)) {
+              $i++
+              $json = Join-Path $env:RUNNER_TEMP ("repair-gate-" + $i + ".json")
+              [IO.File]::WriteAllText($json, ($c | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+              & gh api ('repos/' + $env:GITHUB_REPOSITORY + '/issues/' + $env:PR_NUMBER + '/comments') --method POST --input $json | Out-Null
+              Write-Host "posted gate part $i (gh exit $LASTEXITCODE)"
+            }
+          } catch {
+            Write-Host ('GATE REPORTER ERROR: ' + $_.Exception.Message)
+          }
+          $global:LASTEXITCODE = 0
+          exit 0
+
       - name: Run scripts/check.ps1 (PowerShell 5.1 child process)
         if: env.MODE == 'verify'
         shell: pwsh
@@ -177,26 +217,24 @@ jobs:
           $global:LASTEXITCODE = 0
           exit 0
 
-      - name: Publish diagnostics report to PR #3
-        if: always()
+      - name: Publish check.ps1 outcome to PR #3 (verify)
+        if: env.MODE == 'verify' && always()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
           try {
-            node .github/repair-report.mjs $env:RUNNER_TEMP $env:GITHUB_RUN_NUMBER $env:GITHUB_SHA $env:MODE $env:CLIPPY_EXIT $env:DENY_EXIT $env:CHECK_EXIT
-            Write-Host "report exit: $LASTEXITCODE"
-            $comments = Get-Content (Join-Path $env:RUNNER_TEMP 'report-comments.json') -Raw | ConvertFrom-Json
-            $i = 0
-            foreach ($c in $comments) {
-              $i++
-              $json = Join-Path $env:RUNNER_TEMP ("repair-comment-" + $i + ".json")
-              [IO.File]::WriteAllText($json, ($c | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
-              & gh api ('repos/' + $env:GITHUB_REPOSITORY + '/issues/' + $env:PR_NUMBER + '/comments') --method POST --input $json | Out-Null
-              Write-Host "posted part $i (gh exit $LASTEXITCODE, $($c.body.Length) chars)"
-            }
+            $log = Join-Path $env:RUNNER_TEMP 'repair-check.log'
+            $tail = if (Test-Path $log) {
+              ([IO.File]::ReadAllText($log) -replace '\x1b\[[0-9;?]*[ -/]*[@-~]', '' -split "`r?`n" | Select-Object -Last 30) -join "`n"
+            } else { '_check.ps1 did not run_' }
+            $body = "### Repair verify outcome — run $($env:GITHUB_RUN_NUMBER)`n`nCLIPPY=``$($env:CLIPPY_EXIT)`` DENY=``$($env:DENY_EXIT)`` CHECK=``$($env:CHECK_EXIT)```n`n``````text`n$tail`n``````"
+            if ($body.Length -gt 60000) { $body = $body.Substring(0, 60000) }
+            $json = Join-Path $env:RUNNER_TEMP 'repair-outcome.json'
+            [IO.File]::WriteAllText($json, (@{ body = $body } | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+            & gh api ('repos/' + $env:GITHUB_REPOSITORY + '/issues/' + $env:PR_NUMBER + '/comments') --method POST --input $json | Out-Null
+            Write-Host "outcome posted (gh exit $LASTEXITCODE)"
           } catch {
-            Write-Host ('REPORTER ERROR: ' + $_.Exception.Message)
-            Write-Host ($_.ScriptStackTrace | Out-String)
+            Write-Host ('OUTCOME REPORTER ERROR: ' + $_.Exception.Message)
           }
           $global:LASTEXITCODE = 0
           exit 0

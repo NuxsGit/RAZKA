@@ -898,6 +898,9 @@ mod tests {
     }
 
     #[test]
+    // Keep the bitset offset formula explicit: word `37 >> 5` times the
+    // 4 bytes of a `u32` word.
+    #[allow(clippy::identity_op)]
     fn wheelchair_tag_matches_engine_bitset_layout_and_bounds() {
         let mut arena = vec![0u8; VEH_COMP_POOLS + 16];
         let base = arena.as_ptr() as usize;
@@ -914,7 +917,7 @@ mod tests {
         pools[VEH_COMP_TAGS * 2] = pool_buf.as_ptr() as u64;
         pools[VEH_COMP_TAGS * 2 + 1] = elem_size;
 
-        let mut hashes = vec![0x1111_1111u32; 40];
+        let mut hashes = [0x1111_1111u32; 40];
         hashes[37] = VEH_TAG_WHEELCHAIR; // word 1, bit 5
 
         let mut table = vec![0u64; 8];

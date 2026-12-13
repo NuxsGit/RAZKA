@@ -4259,13 +4259,13 @@ mod tests {
             press(&[b'K', b'C', 1], UiMode::None, false).buttons,
             LEFT_STICK | B | RIGHT_SHOULDER
         );
-        assert_eq!(press(&[b'J', b'L'], UiMode::None, false).buttons, A | X);
+        assert_eq!(press(b"JL", UiMode::None, false).buttons, A | X);
         assert_eq!(press(&[b'J', 40], UiMode::None, false).buttons, DOWN | X);
         assert_eq!(press(&[13], UiMode::None, true).buttons, A);
         assert_eq!(press(&[13], UiMode::Menu, false).buttons, A);
-        assert_eq!(press(&[b'K'], UiMode::None, false).buttons, LEFT_STICK);
+        assert_eq!(press(b"K", UiMode::None, false).buttons, LEFT_STICK);
         assert_eq!(press(&[], UiMode::None, false).buttons, 0);
-        assert_eq!(press(&[b'K'], UiMode::None, false).buttons, LEFT_STICK);
+        assert_eq!(press(b"K", UiMode::None, false).buttons, LEFT_STICK);
     }
 
     #[test]
@@ -4314,12 +4314,12 @@ mod tests {
                 controls,
             )
         };
-        assert_eq!(drive(&[b'H']).buttons, A);
-        assert_eq!(drive(&[b'J']).buttons, LEFT_STICK);
+        assert_eq!(drive(b"H").buttons, A);
+        assert_eq!(drive(b"J").buttons, LEFT_STICK);
         assert_eq!(drive(&[0x62]).buttons, LEFT_STICK);
         let pad = drive(&[b'W', 1]);
         assert_eq!((pad.buttons, pad.right_trigger), (X, 1.0));
-        assert_eq!(drive(&[b'S']).left_trigger, 1.0);
+        assert_eq!(drive(b"S").left_trigger, 1.0);
     }
 
     #[test]
@@ -4687,7 +4687,7 @@ mod tests {
                 (RIGHT_SHOULDER, 1.0, 0.0)
             );
             assert_eq!(drive(&[1], seat).buttons, 0);
-            assert_eq!(drive(&[b'K'], seat).left_trigger, 1.0);
+            assert_eq!(drive(b"K", seat).left_trigger, 1.0);
         }
     }
 

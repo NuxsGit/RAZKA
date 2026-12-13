@@ -138,6 +138,9 @@ type RecordMap<K, V> = HashMap<K, V, BuildHasherDefault<RecordHasher>>;
 struct Shard<K, V>(RwLock<Option<RecordMap<K, V>>>);
 
 impl<K: Copy + Eq + Hash, V: Copy> Shard<K, V> {
+    // Inlined fresh into every shard slot of the array; a `static` would
+    // share a single lock across all shards.
+    #[allow(clippy::declare_interior_mutable_const)]
     const EMPTY: Self = Self(RwLock::new(None));
 
     fn get(&self, key: K) -> Option<V> {

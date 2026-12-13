@@ -1830,6 +1830,7 @@ fn graphics_depth_bounds_pipeline(
 /// mesh shader but the debug layer wants to agree with the shader (1323).
 /// The translation makes triangle mesh shaders only (`mesh_prologue`
 /// refuses others).
+#[allow(clippy::too_many_arguments)]
 fn mesh_pipeline(
     device: &ID3D12Device,
     root: &ID3D12RootSignature,
@@ -1928,7 +1929,7 @@ fn mesh_pipeline(
 }
 
 /// The bytes of shader code (none for an absent stage).
-fn code_bytes<'a>(code: &'a D3D12_SHADER_BYTECODE) -> &'a [u8] {
+fn code_bytes(code: &D3D12_SHADER_BYTECODE) -> &[u8] {
     if code.pShaderBytecode.is_null() {
         return &[];
     }
@@ -2593,6 +2594,9 @@ mod tests {
     }
 
     #[test]
+    // Mutating nested D3D12 state structs field by field is clearer than a
+    // fully expanded nested struct literal.
+    #[allow(clippy::field_reassign_with_default)]
     fn graphics_state_describe_matches_legacy_format() {
         let default_state = GraphicsState::default();
         assert_eq!(default_state.describe(), default_state.describe_legacy());

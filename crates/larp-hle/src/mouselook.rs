@@ -544,6 +544,9 @@ pub fn captured() -> bool {
 /// Captures the mouse (`on`) for the look in `hwnd`, or lets it go: held in
 /// the client area while captured. Called every poll; the counts gathered
 /// while not captured are dropped.
+// `hwnd` is an opaque window handle of this process passed straight to
+// Win32 queries/clipping, never dereferenced in Rust.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 pub fn set_captured(hwnd: *mut std::ffi::c_void, on: bool) {
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -937,7 +940,7 @@ fn raw_input(lparam: isize) {
     // SAFETY: a mouse's input.
     let mouse = unsafe { &raw.data.mouse };
     // Relative motion only (a tablet's absolute positions are left out).
-    if mouse.usFlags & MOUSE_MOVE_ABSOLUTE as u16 == 0 {
+    if mouse.usFlags & MOUSE_MOVE_ABSOLUTE == 0 {
         if mouse.lLastX != 0 || mouse.lLastY != 0 {
             crate::vehicle::note_mouse_motion();
         }

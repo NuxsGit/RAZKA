@@ -601,117 +601,6 @@ pub(crate) fn trim_idle_card_spare() {
     release(Kind::Card, released);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn upload_growth_does_not_gate_other_heap_kinds_or_uncoordinated_requests() {
-        let result = take_or_grow(
-            Kind::Upload,
-            true,
-            || None,
-            || {
-                // Simulate a driver callback while the upload heap is being created.
-                assert_eq!(take_or_grow(Kind::Upload, true, || None, || Some(0)), None);
-                assert_eq!(
-                    take_or_grow(Kind::Upload, false, || None, || Some(1)),
-                    Some(1)
-                );
-                for kind in [
-                    Kind::ReadBack,
-                    Kind::Card,
-                    Kind::Shared,
-                    Kind::CardTilesFixed,
-                ] {
-                    assert_eq!(take_or_grow(kind, true, || None, || Some(2)), Some(2));
-                }
-                Some(3)
-            },
-        );
-        assert_eq!(result, Some(3));
-    }
-
-    #[test]
-    fn transient_memory_pressure_does_not_disable_a_pool_for_the_session() {
-        let oom = Some(HRESULT(crate::object::E_OUTOFMEMORY));
-        let cooling = Growth::Ready.failed(oom, 100);
-        assert!(!cooling.allowed(1099));
-        assert!(cooling.allowed(1100));
-        let unsupported = cooling.failed(None, 1100);
-        assert!(!unsupported.allowed(u64::MAX));
-        assert_eq!(unsupported.failed(oom, 1200), Growth::Unsupported);
-    }
-
-    #[test]
-    fn upload_bursts_hold_spares_only_while_useful() {
-        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, false));
-        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, false));
-        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, false));
-        assert!(trim_upload(1, Some(20), 20, true));
-    }
-
-    #[test]
-    fn trim_requires_a_continuously_empty_spare() {
-        assert!(!spare_idle(None, 20_000));
-        assert!(!spare_idle(Some(1_000), 999));
-        assert!(!spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS - 1));
-        assert!(spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS));
-        assert!(!spare_idle(Some(6_001), 6_001));
-    }
-
-    #[test]
-    fn fixed_chunks_have_small_card_heaps_of_their_own() {
-        assert!(Kind::CardTilesFixed.on_card() && Kind::Card.on_card());
-        assert!(!Kind::Upload.on_card() && !Kind::ReadBack.on_card() && !Kind::Shared.on_card());
-        assert!(matches!(
-            Kind::CardTilesFixed.place(),
-            crate::hostmem::Place::Card
-        ));
-        assert_eq!(Kind::CardTilesFixed as usize, KINDS - 1);
-        assert_eq!(heap_size_of(Kind::CardTilesFixed), FIXED_TILE_HEAP);
-        assert_eq!(heap_size_of(Kind::Card), heap_size());
-        // (LarpCity PR #5691: HEAP on a large card, SMALL_CARD_HEAP under 10 GiB.)
-        assert!(heap_size() == HEAP || heap_size() == SMALL_CARD_HEAP);
-        // The fixed chunks (a structure's 64 KiB tile, the positions' pool's 1 MiB) fit,
-        // several of the largest to a heap.
-        assert!(FIXED_TILE_HEAP < HEAP && FIXED_TILE_HEAP.is_multiple_of(STEP));
-        assert!(FIXED_TILE_HEAP >= 4 * (1 << 20));
-        assert_eq!(
-            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 1 << 20),
-            Kind::CardTilesFixed
-        );
-        assert_eq!(
-            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 64 << 10),
-            Kind::CardTilesFixed
-        );
-        // Geometry's chunks keep the card's buffer heaps (they are not fixed upstream either),
-        // and so does anything larger than a fixed heap.
-        assert_eq!(
-            fixed_kind(Kind::Card, crate::hostmem::Pool::Geometry, 4 << 20),
-            Kind::Card
-        );
-        assert_eq!(
-            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 8 << 20),
-            Kind::Card
-        );
-        assert_eq!(
-            fixed_kind(Kind::Upload, crate::hostmem::Pool::RayTracing, 1 << 20),
-            Kind::Upload
-        );
-    }
-
-    #[test]
-    fn small_cards_get_smaller_buffer_heaps_that_still_hold_the_largest_buffer() {
-        // (LarpCity PR #5691.)
-        assert_eq!(heap_size_for(6 << 30), SMALL_CARD_HEAP);
-        assert_eq!(heap_size_for(12 << 30), HEAP);
-        assert_eq!(heap_size_for(0), HEAP);
-        assert!(SMALL_CARD_HEAP >= 2 * MOST);
-        assert_eq!(SMALL_CARD_HEAP % STEP, 0);
-    }
-}
-
 /// The piece a placed buffer lies in, given back when the host destroys the
 /// buffer: private data of the buffer, a minimal COM object (its first
 /// field the table of `IUnknown`'s three methods). Its bytes are counted in
@@ -958,4 +847,119 @@ pub(crate) fn counts() -> [u64; 5] {
         heaps,
         COUNT[3].load(Ordering::Relaxed),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_growth_does_not_gate_other_heap_kinds_or_uncoordinated_requests() {
+        let result = take_or_grow(
+            Kind::Upload,
+            true,
+            || None,
+            || {
+                // Simulate a driver callback while the upload heap is being created.
+                assert_eq!(take_or_grow(Kind::Upload, true, || None, || Some(0)), None);
+                assert_eq!(
+                    take_or_grow(Kind::Upload, false, || None, || Some(1)),
+                    Some(1)
+                );
+                for kind in [
+                    Kind::ReadBack,
+                    Kind::Card,
+                    Kind::Shared,
+                    Kind::CardTilesFixed,
+                ] {
+                    assert_eq!(take_or_grow(kind, true, || None, || Some(2)), Some(2));
+                }
+                Some(3)
+            },
+        );
+        assert_eq!(result, Some(3));
+    }
+
+    #[test]
+    fn transient_memory_pressure_does_not_disable_a_pool_for_the_session() {
+        let oom = Some(HRESULT(crate::object::E_OUTOFMEMORY));
+        let cooling = Growth::Ready.failed(oom, 100);
+        assert!(!cooling.allowed(1099));
+        assert!(cooling.allowed(1100));
+        let unsupported = cooling.failed(None, 1100);
+        assert!(!unsupported.allowed(u64::MAX));
+        assert_eq!(unsupported.failed(oom, 1200), Growth::Unsupported);
+    }
+
+    #[test]
+    fn upload_bursts_hold_spares_only_while_useful() {
+        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, false));
+        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, false));
+        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, false));
+        assert!(trim_upload(1, Some(20), 20, true));
+    }
+
+    #[test]
+    fn trim_requires_a_continuously_empty_spare() {
+        assert!(!spare_idle(None, 20_000));
+        assert!(!spare_idle(Some(1_000), 999));
+        assert!(!spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS - 1));
+        assert!(spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS));
+        assert!(!spare_idle(Some(6_001), 6_001));
+    }
+
+    #[test]
+    // Compile-time heap layout invariants, asserted as constants on purpose.
+    #[allow(clippy::assertions_on_constants)]
+    fn fixed_chunks_have_small_card_heaps_of_their_own() {
+        assert!(Kind::CardTilesFixed.on_card() && Kind::Card.on_card());
+        assert!(!Kind::Upload.on_card() && !Kind::ReadBack.on_card() && !Kind::Shared.on_card());
+        assert!(matches!(
+            Kind::CardTilesFixed.place(),
+            crate::hostmem::Place::Card
+        ));
+        assert_eq!(Kind::CardTilesFixed as usize, KINDS - 1);
+        assert_eq!(heap_size_of(Kind::CardTilesFixed), FIXED_TILE_HEAP);
+        assert_eq!(heap_size_of(Kind::Card), heap_size());
+        // (LarpCity PR #5691: HEAP on a large card, SMALL_CARD_HEAP under 10 GiB.)
+        assert!(heap_size() == HEAP || heap_size() == SMALL_CARD_HEAP);
+        // The fixed chunks (a structure's 64 KiB tile, the positions' pool's 1 MiB) fit,
+        // several of the largest to a heap.
+        assert!(FIXED_TILE_HEAP < HEAP && FIXED_TILE_HEAP.is_multiple_of(STEP));
+        assert!(FIXED_TILE_HEAP >= 4 * (1 << 20));
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 1 << 20),
+            Kind::CardTilesFixed
+        );
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 64 << 10),
+            Kind::CardTilesFixed
+        );
+        // Geometry's chunks keep the card's buffer heaps (they are not fixed upstream either),
+        // and so does anything larger than a fixed heap.
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::Geometry, 4 << 20),
+            Kind::Card
+        );
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 8 << 20),
+            Kind::Card
+        );
+        assert_eq!(
+            fixed_kind(Kind::Upload, crate::hostmem::Pool::RayTracing, 1 << 20),
+            Kind::Upload
+        );
+    }
+
+    #[test]
+    // Compile-time heap layout invariants, asserted as constants on purpose.
+    #[allow(clippy::assertions_on_constants)]
+    fn small_cards_get_smaller_buffer_heaps_that_still_hold_the_largest_buffer() {
+        // (LarpCity PR #5691.)
+        assert_eq!(heap_size_for(6 << 30), SMALL_CARD_HEAP);
+        assert_eq!(heap_size_for(12 << 30), HEAP);
+        assert_eq!(heap_size_for(0), HEAP);
+        assert!(SMALL_CARD_HEAP >= 2 * MOST);
+        assert_eq!(SMALL_CARD_HEAP % STEP, 0);
+    }
 }

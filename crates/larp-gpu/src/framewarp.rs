@@ -1095,9 +1095,7 @@ unsafe impl Send for NgxLatewarpState {}
 
 impl NgxLatewarpState {
     fn new() -> Option<Self> {
-        if latewarp_dll_path().is_none() {
-            return None;
-        }
+        latewarp_dll_path()?;
         let ngx = crate::dlss::ngx()?;
         let _guard = crate::dlss::lock();
         let mut params = std::ptr::null_mut();
@@ -1605,9 +1603,7 @@ pub(crate) fn record_warp(
         eng.ngx_tried = true;
         eng.ngx = NgxLatewarpState::new();
     }
-    if eng.ngx.is_none() {
-        return None;
-    }
+    eng.ngx.as_ref()?;
     if !eng.ensure_output(&host.device, out_size, color_fmt) {
         return None;
     }

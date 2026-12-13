@@ -147,10 +147,9 @@ fn mod_dirs() -> Vec<PathBuf> {
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("mods")))
+        && !dirs.contains(&dir)
     {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
+        dirs.push(dir);
     }
     dirs
 }

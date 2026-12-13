@@ -221,6 +221,7 @@ fn unfit_context(size: [u32; 2], render: [u32; 2], format: u32) -> Option<String
 /// are not of the sizes the context was made for, or its depth or motion
 /// vector texture is smaller than the part of it the frame uses (the
 /// runtime would read outside it).
+#[allow(clippy::too_many_arguments)]
 fn unfit_frame(
     size: [u32; 2],
     max_render: [u32; 2],

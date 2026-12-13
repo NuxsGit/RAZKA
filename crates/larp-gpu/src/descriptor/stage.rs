@@ -2183,6 +2183,9 @@ fn met_while_made(range: (u64, u64), stamp: u64, mip_stamp: u64) -> bool {
 /// Makes `view`'s host view in a staging slot, as a kept view of record
 /// words `key`; what the list's entry is instead if it cannot. The mip
 /// stamp is needed only until publication, so keep it out of Kept.
+// `Got` is an internal control-flow carrier on the descriptor hot path,
+// not an error; boxing it would allocate on the direct-view fallback.
+#[allow(clippy::result_large_err)]
 fn make_kept(view: View, key: u64) -> Result<(Arc<Kept>, u64), Got> {
     let Some(heap) = heap() else {
         count(N::Direct);
@@ -2467,6 +2470,9 @@ impl Mine {
     /// Makes `view`, a placed buffer view of per-frame memory `range`, in a
     /// slot of the thread's set: it and its place in the set; what the
     /// list's entry is instead if it cannot.
+    // `Got` is an internal control-flow carrier on the descriptor hot path,
+    // not an error; boxing it would allocate on the direct-view fallback.
+    #[allow(clippy::result_large_err)]
     fn frame(
         &mut self,
         heap: &Heap,

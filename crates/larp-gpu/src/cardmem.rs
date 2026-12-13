@@ -90,7 +90,7 @@ pub(crate) fn class(pool: Pool) -> Class {
         | Pool::Upload
         | Pool::ReadBack
         | Pool::Diagnostics
-        | Pool::AliasPool => Class::Required,
+        | Pool::Alias => Class::Required,
     }
 }
 
@@ -435,7 +435,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     } else {
         (u128::from(used) * 1000 / u128::from(budget)) as u64
     };
-    if frame % SUMMARY_FRAMES == 0 {
+    if frame.is_multiple_of(SUMMARY_FRAMES) {
         summary(p.level, used, budget, refused);
     }
     if let Some(level) = p.step(Sample {

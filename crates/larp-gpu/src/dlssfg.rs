@@ -268,10 +268,7 @@ pub fn ask(count: u32) -> u32 {
 /// title's next present (XeSS is picked up at startup by [`crate::xefg`]).
 pub fn ask_generator(which: Option<u32>) {
     ASKED_GENERATOR.store(
-        match which {
-            Some(n @ (1..=3)) => n,
-            _ => 0,
-        },
+        which.filter(|n| (1..=3).contains(n)).unwrap_or_default(),
         Relaxed,
     );
 }
@@ -1532,6 +1529,7 @@ fn switch(
 /// after the frames generated before it. False: the caller presents it as
 /// it always did (`plain`: it has to, the frame is read back at once), and
 /// nothing of ours waits to be shown.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn present(
     host: &Host,
     swap_chain: &IDXGISwapChain3,
