@@ -4,6 +4,7 @@ mod bindings;
 mod config;
 mod cpu;
 mod hardware;
+mod legacy_migration;
 mod mods;
 mod pcsetup;
 mod process;
@@ -345,6 +346,73 @@ fn import_saves(state: State<'_, Launcher>, source: PathBuf, data_dir: PathBuf) 
     reply(save_import::import_saves(&source, &data_dir))
 }
 
+fn legacy_scan_context(state: &Launcher, config: &Config) -> Result<legacy_migration::ScanContext> {
+    let current_exe = std::env::current_exe().context("Locating the running launcher")?;
+    let runtime = runtime_root(state, config);
+    let mods_dir = if config.paths.mods_dir.as_os_str().is_empty() {
+        runtime.join("mods")
+    } else {
+        config.paths.mods_dir.clone()
+    };
+    Ok(legacy_migration::ScanContext {
+        current_exe,
+        base: state.base.clone(),
+        data_dir: config.paths.data_dir.clone(),
+        cache_dir: config.paths.cache_dir.clone(),
+        mods_dir,
+        local_app_data: std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        roaming_app_data: std::env::var_os("APPDATA").map(PathBuf::from),
+    })
+}
+
+#[tauri::command]
+async fn detect_legacy_installs(
+    state: State<'_, Launcher>,
+    extra: Option<PathBuf>,
+) -> Reply<Vec<legacy_migration::LegacyInstall>> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let config = Config::load(&state.base).unwrap_or_else(|_| Config::initial(&state.base));
+            let scan = legacy_scan_context(&state, &config)?;
+            Ok(legacy_migration::detect(&scan, extra.as_deref()))
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn migrate_legacy_install(
+    state: State<'_, Launcher>,
+    options: legacy_migration::MigrationOptions,
+) -> Reply<legacy_migration::MigrationReport> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let _operation = state
+                .operations
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Another launcher operation is in progress"))?;
+            ensure!(
+                !state.runner.busy(),
+                "Stop the current operation before importing an installation"
+            );
+            let _settings = settings_write(&state.settings_io)
+                .map_err(|error| anyhow::anyhow!(error))?;
+            let config = Config::load(&state.base)?;
+            let scan = legacy_scan_context(&state, &config)?;
+            let amd = hardware::detect().vendor_id == Some(0x1002);
+            legacy_migration::migrate(
+                &legacy_migration::MigrateContext { scan, config, amd },
+                &options,
+            )
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 fn open_link(name: String) -> Reply<()> {
     reply((|| {
@@ -524,11 +592,18 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if !updater::begin_close() {
+                let state = window.state::<Launcher>();
+                // Probe the operation lock first: begin_close() latches the
+                // updater's closing flag and must only run once close proceeds.
+                let operation_busy = matches!(
+                    state.operations.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                );
+                if operation_busy || !updater::begin_close() {
                     api.prevent_close();
                     return;
                 }
-                let _ = window.state::<Launcher>().runner.stop();
+                let _ = state.runner.stop();
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -562,6 +637,8 @@ fn main() {
             pc_fix,
             find_saves,
             import_saves,
+            detect_legacy_installs,
+            migrate_legacy_install,
         ])
         .run(tauri::generate_context!())
         .expect("LARP Launcher failed to start");
@@ -586,7 +663,9 @@ fn release_only_reuses_an_existing_legacy_configuration() {
 }
 
 fn portable_directory(dir: &Path) -> bool {
-    dir.join("launcher-config.json").is_file() || dir.join("vodka-portable.txt").is_file()
+    dir.join("launcher-config.json").is_file()
+        || dir.join("vodka-portable.txt").is_file()
+        || dir.join("razka-portable.txt").is_file()
 }
 
 #[test]
@@ -599,6 +678,9 @@ fn portable_mode_accepts_a_marker_or_an_existing_configuration() {
     assert!(portable_directory(dir));
     assert!(!dir.join("launcher-config.json").exists());
     fs::remove_file(&marker).unwrap();
+    fs::write(dir.join("razka-portable.txt"), b"").unwrap();
+    assert!(portable_directory(dir));
+    fs::remove_file(dir.join("razka-portable.txt")).unwrap();
     fs::create_dir(&marker).unwrap();
     assert!(!portable_directory(dir));
     fs::write(dir.join("launcher-config.json"), b"{}").unwrap();

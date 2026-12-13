@@ -169,7 +169,7 @@ fn runner(config: &Config) -> Result<&Path> {
     Ok(dir)
 }
 
-fn runtime_folder(name: &str) -> bool {
+pub(crate) fn runtime_folder(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
         "d3d12"
@@ -188,7 +188,7 @@ fn runtime_folder(name: &str) -> bool {
     )
 }
 
-fn runtime_file(name: &str) -> bool {
+pub(crate) fn runtime_file(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.ends_with(".exe")
         || matches!(

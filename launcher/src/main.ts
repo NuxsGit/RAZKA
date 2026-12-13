@@ -2,6 +2,7 @@ import { runtimePlan, vendor } from './runtimePlan'
 import { createLiveTelemetry, frameMetricDetails, frameMetricTitle, updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
+import { legacyMigrationDialogOpen, openLegacyMigrationDialog } from './legacyMigration'
 import './mods.css'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -66,6 +67,7 @@ import type {
   Definition,
   Hardware,
   LaunchOptions,
+  LegacyMigrationReport,
   LiveTelemetry,
   LogFilter,
   LogLine,
@@ -1987,6 +1989,98 @@ async function flushPendingWrites(): Promise<void> {
   if (lastSaveFailure && lastSaveFailure !== previousFailure) throw lastSaveFailure.error
 }
 
+async function reloadAfterLegacyMigration(next: Config, _report: LegacyMigrationReport): Promise<void> {
+  // Invalidate every response bound to the old configuration before swapping.
+  updateRevision++
+  config = next
+  cacheEdit = undefined
+  cacheWrite = undefined
+  settingsRequest++
+  values = {}
+  pendingSettingWrites = {}
+  bindingsRevision++
+  bindingsState = undefined
+  bindingsError = undefined
+  bindingsLoading = false
+  capturingBind = null
+  capturedButton = null
+  modsRequest++
+  mods = undefined
+  runtimeRequest++
+  runtimeLoading = false
+  runtimesChecked = false
+  packages = []
+  saveSourcesRequest++
+  saveSources = null
+  savesExtra = null
+  saveSourcesNotice = undefined
+  setupChecksRequest++
+  setupLoading = false
+  setupChecks = []
+  setupResults = {}
+  shaderResult = undefined
+  ready = false
+  for (const key of Object.keys(pathStates) as (keyof Paths)[]) {
+    pathStates[key] = { state: 'missing', detail: 'Checking…' }
+  }
+  pathStates.bindings = { state: 'optional', detail: 'Checking…' }
+  pathStates.shaderReplace = { state: 'optional', detail: 'Checking…' }
+  pathStates.modsDir = { state: 'optional', detail: 'Checking…' }
+  notice = undefined
+  paletteOpen = false
+  lastSaveFailure = undefined
+
+  const preference = await setLanguage(config.language, boot.systemLanguage)
+  if (preference) config.language = preference
+  applyThemeToDocument(config.theme)
+  // The migration dialog belongs to document.body, so replacing #app leaves
+  // its final report visible while all underlying views are rebuilt.
+  mountShell()
+  renderPane()
+  drawUpdateUi()
+  updateSetupBadge()
+  void syncWindowMaxState()
+  void applyUiScale()
+
+  const refreshes: Promise<void>[] = [
+    refreshSettings(),
+    refreshBindings(),
+    refreshMods(),
+    refreshSetup(),
+    refreshReady(),
+  ]
+  if (config.paths.larpExe) refreshes.push(refreshRuntimes(false))
+  await Promise.all(refreshes)
+  updateChrome()
+}
+
+async function showLegacyMigration(): Promise<void> {
+  if (legacyMigrationDialogOpen()) return
+  if (updateInstalling || modsBusy || setupBusy || runtimeBusy) return
+  if (isBusyProcess() || stopping) {
+    setNotice(t('Stop the current operation before importing an installation.'), true)
+    return
+  }
+  capturingBind = null
+  paletteOpen = false
+  // Detection itself depends on data/cache paths, so settle path edits first.
+  await flushPendingWrites()
+  await openLegacyMigrationDialog({
+    invoke,
+    hardware,
+    pickFolder: async () => {
+      const chosen = await open({
+        title: t('Select the old launcher folder'),
+        directory: true,
+        multiple: false,
+      })
+      return typeof chosen === 'string' ? chosen : null
+    },
+    flushPendingWrites,
+    applyMigration: reloadAfterLegacyMigration,
+  })
+}
+
 function commitCapturedKey(token: string): void {
   if (!capturingBind || !bindingsState) return
   const { action, index } = capturingBind
@@ -2368,6 +2462,17 @@ function drawSettingsTabContent(): void {
       <div class="adv-section">
         <h3 class="adv-section-title">${esc(t('Paths & Driver Profile'))}</h3>
         <div class="flat-rows">
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">${tx('Moving from VODKA, LarpCity or CNF/VIctory?')}</span>
+              <p class="setting-desc">${tx('Import configuration, keybinds, saves, shader cache and optional mods, or convert a VODKA Portable folder with a full backup.')}</p>
+            </div>
+            <div class="setting-control-cell">
+              <button type="button" class="btn sm primary" data-action="open-legacy-migration"${updateInstalling ? ' disabled' : ''}>
+                ${icons.download}<span>${tx('Import config / Replace old launcher (VODKA / Larp)')}</span>
+              </button>
+            </div>
+          </div>
           ${gameTabPathKeys.map(renderPathSettingRow).join('')}
           <div class="setting-row">
             <div class="setting-info">
@@ -3559,6 +3664,7 @@ async function resetActiveSettingsTab(): Promise<void> {
  * ============================================================================ */
 
 let setupChecks: SetupCheck[] = []
+let setupChecksRequest = 0
 let setupLoading = false
 let setupBusy: string | null = null
 let setupResults: Record<string, string> = {}
@@ -3607,20 +3713,24 @@ async function refreshSaveSources(): Promise<void> {
 
 async function refreshPcChecks(): Promise<void> {
   if (setupLoading) return
+  const request = ++setupChecksRequest
   setupLoading = true
   if (tab === 'Setup') renderPane()
   try {
-    setupChecks = await invoke<SetupCheck[]>('pc_checks', {
+    const checks = await invoke<SetupCheck[]>('pc_checks', {
       config,
       console: config.launch.console,
       texture: settingValue('texture_detail'),
     })
+    if (request === setupChecksRequest) setupChecks = checks
   } catch (error) {
-    setNotice(error, true)
+    if (request === setupChecksRequest) setNotice(error, true)
   } finally {
-    setupLoading = false
-    if (tab === 'Setup') renderPane()
-    updateSetupBadge()
+    if (request === setupChecksRequest) {
+      setupLoading = false
+      if (tab === 'Setup') renderPane()
+      updateSetupBadge()
+    }
   }
 }
 
@@ -3769,6 +3879,19 @@ function renderSetup(): string {
     : `<div class="empty-state">${setupLoading ? t('Checking your PC…') : t('Press Recheck to check your PC.')}</div>`
   return `
     <div class="runtimes-stack">
+      <section class="runtimes-header-bar legacy-setup-entry">
+        <div class="runtimes-summary">
+          <div class="runtimes-summary-top">
+            <span class="card-title">${tx('Moving from VODKA, LarpCity or CNF/VIctory?')}</span>
+          </div>
+          <p class="runtime-detail">${tx('Detect your old installation, adapt incompatible NVIDIA settings on Radeon, and keep a timestamped backup of everything replaced.')}</p>
+        </div>
+        <div class="runtimes-top-actions">
+          <button type="button" class="btn primary" id="open-legacy-migration" data-action="open-legacy-migration"${updateInstalling || setupBusy ? ' disabled' : ''}>
+            ${icons.download}<span>${tx('Import config / Replace old launcher (VODKA / Larp)')}</span>
+          </button>
+        </div>
+      </section>
       <section class="runtimes-header-bar">
         <div class="runtimes-summary">
           <div class="runtimes-summary-top">
@@ -4024,6 +4147,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     }
     case 'setup-apply-all':
       await applyAllSetupFixes()
+      break
+    case 'open-legacy-migration':
+      await showLegacyMigration()
       break
     case 'show-saves':
       if (pathStates.dataDir.state !== 'ok') {
@@ -4564,7 +4690,7 @@ function wireEvents(): void {
     'keydown',
     event => {
       capturedButton = null
-      if (updateInstalling || (event.target instanceof Element && event.target.closest('dialog.version-picker'))) return
+      if (updateInstalling || (event.target instanceof Element && event.target.closest('dialog.version-picker, dialog.legacy-migration'))) return
       if (capturingBind) {
         if (event.key !== 'Escape' && event.target instanceof Element && event.target.closest('#notice button')) return
         event.preventDefault()

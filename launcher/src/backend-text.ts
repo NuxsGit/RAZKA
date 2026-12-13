@@ -40,6 +40,11 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/^Cannot replace (.+)\. The active saves must be a regular directory\.$/, 'Cannot replace {0}. The active saves must be a regular directory.'],
   [/^Imported (\d+) save files\./, 'Imported {0} save files.'],
   [/ Your previous VODKA saves were kept in (.+)\.$/, ' Your previous VODKA saves were kept in {0}.'],
+  [/^Skipped reserved runtime file: (.+)$/, 'Skipped reserved runtime file: {0}'],
+  [/^Left (\d+) non-release shader-pack entry out of the replacement\.$/, 'Left {0} non-release shader-pack entry out of the replacement.'],
+  [/^Left (\d+) non-release shader-pack entries out of the replacement\.$/, 'Left {0} non-release shader-pack entries out of the replacement.'],
+  [/^Creating a directory symbolic link requires Developer Mode or administrator approval; choose Copy cache instead(?::.*)?$/,
+    'Creating a directory symbolic link requires Developer Mode or administrator approval; choose Copy cache instead'],
 ]
 
 export function backendText(source: string): string {

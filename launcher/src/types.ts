@@ -231,3 +231,51 @@ export interface SaveSource {
   slots: number
   newest: number
 }
+
+export type LegacyCacheMode = 'copy' | 'link'
+
+export interface LegacyFileStats {
+  files: number
+  bytes: number
+}
+
+export interface LegacyInstall {
+  id: string
+  root: string
+  kind: string
+  family: string
+  version: string | null
+  portable: boolean
+  canReplace: boolean
+  chosen: boolean
+  configs: LegacyFileStats
+  saves: LegacyFileStats
+  shaderCache: LegacyFileStats
+  mods: LegacyFileStats
+}
+
+export interface LegacyMigrationOptions {
+  source: string
+  configs: boolean
+  saves: boolean
+  shaderCache: boolean
+  cacheMode: LegacyCacheMode
+  mods: boolean
+  replaceLauncher: boolean
+}
+
+export interface LegacyMigrationReport {
+  backupDir: string
+  legacyBackupDir: string | null
+  importedFiles: number
+  importedBytes: number
+  retainedFiles: number
+  deployedFiles: number
+  categories: string[]
+  adjustments: string[]
+  warnings: string[]
+  cacheMode: LegacyCacheMode | null
+  replacedLauncher: boolean
+  installDir: string
+  config: Config
+}

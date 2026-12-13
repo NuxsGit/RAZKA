@@ -228,23 +228,25 @@ function requiredMessages() {
     }
   }
   const settings = read('../../crates/larp-game/src/settings.rs')
-  for (const file of ['main', 'controls', 'ui', 'palette', 'backend-text', 'mods', 'shaderStats']) {
+  for (const file of ['main', 'controls', 'ui', 'palette', 'backend-text', 'mods', 'shaderStats', 'legacyMigration']) {
     const root = ts.createSourceFile(file + '.ts', read('../src/' + file + '.ts'), ts.ScriptTarget.Latest, true)
     if (file === 'main') for (const label of titleChoiceLabels(root, settings)) required.add(label)
     function scan(node) {
       if (ts.isStringLiteralLike(node)) {
         const p = node.parent
-        const call = ts.isCallExpression(p) && (
-          (['t', 'tx', 'backendText'].includes(p.expression.getText()) && p.arguments[0] === node) ||
-          (['renderSwitch', 'renderChoices'].includes(p.expression.getText()) && p.arguments[2] === node) ||
-          (p.expression.getText() === 'renderBindingSwitch' && p.arguments.indexOf(node) > 0)
+        // Include either branch of nested conditional labels passed to t/tx.
+        let expr = node
+        while (ts.isConditionalExpression(expr.parent) && expr.parent.condition !== expr) expr = expr.parent
+        const parent = expr.parent
+        const call = ts.isCallExpression(parent) && (
+          (['t', 'tx', 'backendText'].includes(parent.expression.getText()) && parent.arguments[0] === expr) ||
+          (['renderSwitch', 'renderChoices'].includes(parent.expression.getText()) && parent.arguments[2] === expr) ||
+          (parent.expression.getText() === 'renderBindingSwitch' && parent.arguments.indexOf(expr) > 0)
         )
         // Status fields reach backendText later, including conditional path details.
-        const expr = ts.isConditionalExpression(p) && p.condition !== node ? p : node
-        const prop = expr.parent
-        const field = ts.isPropertyAssignment(prop) && prop.initializer === expr &&
-          (/^(label|shortLabel|help|description|placeholder|title|offHint|tagline|message|detail)$/.test(prop.name.getText()) ||
-            ['TITLE_CASE', 'friendlyDescriptions'].includes(prop.parent.parent.name?.getText()))
+        const field = ts.isPropertyAssignment(parent) && parent.initializer === expr &&
+          (/^(label|shortLabel|help|description|placeholder|title|offHint|tagline|message|detail|badge)$/.test(parent.name.getText()) ||
+            ['TITLE_CASE', 'friendlyDescriptions'].includes(parent.parent.parent.name?.getText()))
         const pathError = ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
           p.right === node && ts.isPropertyAccessExpression(p.left) && p.left.name.text === 'reason'
         if (call || field || pathError || (file === 'backend-text' && ts.isArrayLiteralExpression(p))) required.add(node.text)
@@ -256,7 +258,7 @@ function requiredMessages() {
   for (const match of settings.matchAll(/(?:label: |untested\("[^"]+", )"([^"]+)"/g)) required.add(match[1])
   for (const match of read('../src-tauri/src/runtimes.rs').matchAll(/detail: "([^"]+)"/g)) required.add(match[1])
   // Native diagnostics and status messages that reach the UI without a frontend literal.
-  const nativeSources = ['main', 'process', 'runtimes', 'pcsetup', 'save_import']
+  const nativeSources = ['main', 'process', 'runtimes', 'pcsetup', 'save_import', 'legacy_migration']
     .map(name => read('../src-tauri/src/' + name + '.rs')).join('\n')
   for (const message of [
     "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets).",
@@ -270,6 +272,10 @@ function requiredMessages() {
     "Backup already exists. Please retry the import.",
     "AMD shader compiler crashed (0xC0000005). Update your Radeon driver. If it happens again, share launcher.log.",
     "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.",
+    "Nothing new to import from this installation",
+    "The shader cache is already in place; it was kept as a regular directory.",
+    "The legacy portable marker was not copied: enable Replace old launcher to convert this folder in place.",
+    "VISE configuration and scripts were imported without the legacy loader; install or enable VISE in RAZKA to use them.",
   ]) {
     assert.ok(nativeSources.includes(JSON.stringify(message)), 'Native message changed: ' + message)
     required.add(message)

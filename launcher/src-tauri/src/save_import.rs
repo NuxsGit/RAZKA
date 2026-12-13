@@ -237,19 +237,17 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
     Ok(copied)
 }
 
-pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
+/// Reject overlapping source/destination aliases before creating any folder.
+fn validate_save_destination(source: &Path, data_dir: &Path) -> Result<PathBuf> {
     let saves = source.join(TITLE).join("saves");
     ensure!(
         plain_dir(&saves),
         "Choose a data folder with a regular saves directory: {}",
         source.display()
     );
-    let from = fs::canonicalize(saves)?;
+    let from = fs::canonicalize(&saves)?;
     let title = crate::config::data_dir(data_dir)?.join(TITLE);
     let to = title.join("saves");
-
-    // Check the nearest existing ancestor before creating a directory that
-    // could be inside the source. Resolve aliases in either direction.
     let parent = title
         .ancestors()
         .find(|p| p.exists())
@@ -259,17 +257,34 @@ pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
     {
         bail!("Choose a save folder separate from the current VODKA saves.");
     }
-    fs::create_dir_all(&title)?;
-    let staging = tempfile::tempdir_in(&title)?;
-    let staged = staging.path().join("saves");
-    let copied = copy_tree(&from, &staged).context("Copying the saves")?;
-    validate_staged_saves(&staged)?;
+    Ok(from)
+}
+
+/// Copy and validate a complete save tree into caller-owned staging on the
+/// destination volume. The caller decides how the staged tree is installed.
+pub(crate) fn copy_validated_saves(
+    source: &Path,
+    data_dir: &Path,
+    staged: &Path,
+) -> Result<u64> {
+    let from = validate_save_destination(source, data_dir)?;
+    let copied = copy_tree(&from, staged).context("Copying the saves")?;
+    validate_staged_saves(staged)?;
     ensure!(
-        story_slots(&staged).0 > 0,
+        story_slots(staged).0 > 0,
         "No story saves in {}",
         source.display()
     );
+    Ok(copied)
+}
 
+pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
+    validate_save_destination(source, data_dir)?;
+    let title = crate::config::data_dir(data_dir)?.join(TITLE);
+    fs::create_dir_all(&title)?;
+    let staging = tempfile::tempdir_in(&title)?;
+    let staged = staging.path().join("saves");
+    let copied = copy_validated_saves(source, data_dir, &staged)?;
     let backup = install_staged_saves(&staged, &title)?;
     let note = backup.map_or_else(String::new, |path| {
         format!(
