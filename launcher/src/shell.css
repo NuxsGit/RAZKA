@@ -1057,6 +1057,18 @@ html[dir="rtl"] .select-native[data-option="resolution"]:has(option:checked:not(
   color: var(--fg-muted);
 }
 
+.live-stat-detail {
+  grid-column: 1 / -1;
+  padding: 9px 20px;
+  background: var(--raise);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
 /* shader prep */
 .shader-drawer {
   border: 0;

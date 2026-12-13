@@ -1,5 +1,5 @@
 import { runtimePlan, vendor } from './runtimePlan'
-import { updateFrameMetrics } from './frameMetrics'
+import { createLiveTelemetry, frameMetricDetails, frameMetricTitle, updateFrameMetrics } from './frameMetrics'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import './mods.css'
@@ -202,7 +202,7 @@ let capturedButton: number | null = null
 let capturingBind: { action: string; index: number | null } | null = null
 let lookKeysOpen = false
 
-let telemetry: LiveTelemetry = { startedAt: null, fps: null, frameMs: null }
+let telemetry: LiveTelemetry = createLiveTelemetry(null)
 let shaderStats = new ShaderStats()
 let shaderResult: { interrupted: boolean } | undefined
 
@@ -712,7 +712,7 @@ function scheduleColorSave(): void {
  * ============================================================================ */
 
 function resetLiveMetrics(kind: ProcessKind): void {
-  telemetry = { startedAt: Date.now(), fps: null, frameMs: null }
+  telemetry = createLiveTelemetry()
   if (kind === 'shaders') {
     shaderStats = new ShaderStats()
     shaderResult = undefined
@@ -1072,6 +1072,13 @@ function updateHeroLiveReadout(): void {
   }
   if (msEl) {
     msEl.innerHTML = telemetry.frameMs != null ? `${telemetry.frameMs.toFixed(1)}<small>${tx('ms')}</small>` : '—'
+    msEl.title = frameMetricTitle(telemetry)
+  }
+  const detailEl = el('telemetry-detail')
+  if (detailEl) {
+    const details = frameMetricDetails(telemetry, t('ms'))
+    detailEl.textContent = details
+    detailEl.hidden = details === ''
   }
 }
 
@@ -1390,6 +1397,7 @@ function renderPlay(): string {
           <span class="live-stat-label">${tx('Session')}</span>
           <span class="live-stat-val" id="telemetry-elapsed">00:00</span>
         </div>
+        <div class="live-stat-detail" id="telemetry-detail" hidden></div>
       </section>
         <div class="callout" id="shader-result" hidden>
           <p class="callout-text" id="shader-result-text" role="status"></p>
