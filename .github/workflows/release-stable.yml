@@ -1,0 +1,313 @@
+name: Release Stable
+
+on:
+  push:
+    tags:
+      - 'v*' # v0.7.0, v0.8.0-beta.1, v1.0.0-rc.1, v1.0.0 …
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing semver tag to build & publish (e.g. v0.7.0 or v0.8.0-rc.1)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-stable-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  COREPACK_ENABLE_AUTO_PIN: '0'
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  release:
+    name: Test, build, attest & publish ${{ inputs.tag || github.ref_name }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout the exact tag with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # All ${{ }} values reach PowerShell through env: (never string-interpolated
+      # into run:, which would be a script-injection vector for dispatch inputs).
+      - name: Validate semver tag, version sync & release channel
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          function Set-Output([string]$Name, [string]$Value) {
+            [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Name=$Value`n", [Text.UTF8Encoding]::new($false))
+          }
+          $tag = $env:INPUT_TAG.Trim()
+          if ($tag -notmatch '^v(?<core>\d+\.\d+\.\d+)(?<pre>-(alpha|beta|rc)\.?\d+)?$') {
+            throw "Tag '$tag' is not supported: use vX.Y.Z or vX.Y.Z-alpha.N / -beta.N / -rc.N."
+          }
+          $core = $Matches.core
+          $isPre = [bool]$Matches.pre
+          $pkgVersion = (Get-Content -Raw -LiteralPath 'launcher/package.json' | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content -Raw -LiteralPath 'launcher/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+          $changelog = [regex]::Match((Get-Content -Raw -LiteralPath 'CHANGELOG.md'), '(?m)^## (\d\S*)').Groups[1].Value
+          $launcherCargo = [regex]::Match((Get-Content -Raw -LiteralPath 'launcher/src-tauri/Cargo.toml'), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if ($pkgVersion -cne $core -or $tauriVersion -cne $core -or $changelog -cne $core -or $launcherCargo -cne $core) {
+            throw "Tag '$tag' (core $core) disagrees with package.json=$pkgVersion, tauri.conf.json=$tauriVersion, launcher Cargo.toml=$launcherCargo, CHANGELOG.md=$changelog. Bump every manifest + CHANGELOG.md, merge to main, then retag."
+          }
+          & git fetch --no-tags origin main
+          if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/main.' }
+          & git merge-base --is-ancestor HEAD origin/main
+          $onMain = ($LASTEXITCODE -eq 0)
+          if (-not $isPre -and -not $onMain) {
+            throw "Stable tag '$tag' is not an ancestor of origin/main. Only prerelease tags may point outside main."
+          }
+          if ($isPre -and -not $onMain) { Write-Host "Prerelease '$tag' built from outside main (allowed)." }
+          $sha = (& git rev-parse HEAD).Trim()
+          $preStr = if ($isPre) { 'true' } else { 'false' }
+          $latestStr = if ($isPre) { 'false' } else { 'true' }
+          Set-Output 'tag' $tag
+          Set-Output 'prerelease' $preStr
+          Set-Output 'make_latest' $latestStr
+          Set-Output 'sha' $sha
+          Set-Output 'zip_name' "razka-$tag-win64.zip"
+          Set-Output 'setup_name' "RAZKA-$tag-Setup.exe"
+          Write-Host "Validated $tag (core $core, prerelease=$isPre, sha $sha)."
+          $global:LASTEXITCODE = $null # git merge-base may legitimately return 1 for prereleases
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ./ -> target
+            ./launcher/src-tauri -> target/launcher
+          shared-key: windows-x86-64-v3
+          save-if: false
+
+      - name: Configure MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Install pnpm 11 & Node.js 24
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: launcher/pnpm-lock.yaml
+
+      - name: Locate dxc.exe in the Windows SDK
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $dxc = Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '^\d+\.\d+(\.\d+){0,2}$' |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $dxc) { throw 'dxc.exe not found in the Windows SDK; set DXC.' }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "DXC=$dxc`n", [Text.UTF8Encoding]::new($false))
+          Write-Host "Using DXC=$dxc"
+
+      - name: Mandatory gate — offline packaging, runtime, HLSL & Tauri launcher checks
+        run: |
+          .\scripts\tests\build-release.ps1
+          node --test scripts/tests/issue-logs.test.mjs
+          .\scripts\check.ps1
+
+      - name: Full workspace tests (release profile, x86-64-v3)
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --release
+
+      - name: Ensure NSIS (makensis) is installed
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+            (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+          $onPath = Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $candidates -and -not $onPath) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS installation via Chocolatey failed.' }
+            $candidates = @(
+              (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+              (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) }
+          }
+          $makensis = $candidates | Select-Object -First 1
+          if (-not $makensis -and $onPath) { $makensis = $onPath.Source }
+          if (-not $makensis) { throw 'makensis.exe not found after NSIS install.' }
+          # build-release.ps1 honors MAKENSIS; also prepend to PATH for child tools.
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "MAKENSIS=$makensis`n", [Text.UTF8Encoding]::new($false))
+          [IO.File]::AppendAllText($env:GITHUB_PATH, "$(Split-Path -Parent $makensis)`n", [Text.UTF8Encoding]::new($false))
+          $nsisVersion = & $makensis /VERSION
+          Write-Host "Using makensis $nsisVersion at $makensis"
+          $global:LASTEXITCODE = $null # build-release.ps1 performs the authoritative NSIS run
+
+      - name: Build release (portable ZIP + NSIS installer, x86-64-v3, fat LTO)
+        run: .\scripts\build-release.ps1
+
+      # build-release.ps1 writes dist\vodka-win64.zip, dist\VODKA-Setup.exe and
+      # dist\SHA256SUMS.txt (internal binary names vodka.exe / vodka-launcher.exe
+      # are kept for updater & VODKA->RAZKA migration compatibility). Only the
+      # public artifact names are rebranded here, then checksums are regenerated.
+      - name: Rebrand artifacts to RAZKA & write SHA256SUMS.txt
+        id: pkg
+        env:
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          SETUP_NAME: ${{ steps.meta.outputs.setup_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          function Set-Output([string]$Name, [string]$Value) {
+            [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Name=$Value`n", [Text.UTF8Encoding]::new($false))
+          }
+          # Forward slashes for the npm glob in attest-build-provenance / gh-release.
+          $zip = "dist/$($env:ZIP_NAME)"
+          $setup = "dist/$($env:SETUP_NAME)"
+          Move-Item -LiteralPath 'dist\vodka-win64.zip' -Destination $zip -Force
+          Move-Item -LiteralPath 'dist\VODKA-Setup.exe' -Destination $setup -Force
+          foreach ($f in @($zip, $setup)) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf) -or (Get-Item -LiteralPath $f).Length -lt 1MB) {
+              throw "Release artifact '$f' is missing or unexpectedly small."
+            }
+          }
+          $sums = foreach ($name in @($env:ZIP_NAME, $env:SETUP_NAME)) {
+            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name").Hash.ToLowerInvariant()
+            "$h  $name"
+          }
+          [IO.File]::WriteAllLines((Join-Path (Resolve-Path 'dist') 'SHA256SUMS.txt'), [string[]]$sums, [Text.Encoding]::ASCII)
+          Set-Output 'zip' $zip
+          Set-Output 'setup' $setup
+          Set-Output 'sums' 'dist/SHA256SUMS.txt'
+
+      - name: Attest build provenance for all 3 release files (SLSA / Sigstore)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.setup }}
+            ${{ steps.pkg.outputs.sums }}
+
+      - name: Compose categorized notes (SHA-256 table, Get-FileHash, GPLv3 §6 source)
+        id: notes
+        env:
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHA: ${{ steps.meta.outputs.sha }}
+          IS_PRE: ${{ steps.meta.outputs.prerelease }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          SETUP_NAME: ${{ steps.meta.outputs.setup_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          function Set-Output([string]$Name, [string]$Value) {
+            [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Name=$Value`n", [Text.UTF8Encoding]::new($false))
+          }
+          $repo = $env:REPO; $server = $env:SERVER; $tag = $env:TAG
+          # GitHub's generate-notes endpoint applies .github/release.yml categories.
+          $generatedRaw = & gh api -X POST "repos/$repo/releases/generate-notes" -f "tag_name=$tag" -f "target_commitish=$($env:SHA)" --jq .body
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub generate-notes failed.' }
+          $generated = ($generatedRaw -join "`n").TrimEnd()
+          # Single source of truth: build the Markdown table from SHA256SUMS.txt.
+          $rows = foreach ($line in (Get-Content -LiteralPath 'dist/SHA256SUMS.txt')) {
+            if ($line -match '^([0-9a-f]{64})  (.+)$') { "| ``$($Matches[2])`` | ``$($Matches[1])`` |" }
+          }
+          if (@($rows).Count -ne 2) { throw 'Unexpected SHA256SUMS.txt content.' }
+          $table = $rows -join "`n"
+          if ($env:IS_PRE -eq 'true') {
+            $channel = '**Prerelease** — for testers; not marked as the latest stable release.'
+          } else {
+            $channel = '**Stable release** for Windows x64 (``x86-64-v3`` / AVX2), tuned for AMD Radeon (RDNA 4 / RX 9000).'
+          }
+          $sourceTag = "$server/$repo/archive/refs/tags/$tag.tar.gz"
+          $sourceSha = "$server/$repo/archive/$($env:SHA).zip"
+          $lines = @(
+            $channel
+            ''
+            '## Downloads'
+            "- **Installer (per-user, no admin):** ``$($env:SETUP_NAME)``"
+            "- **Portable:** ``$($env:ZIP_NAME)`` — unzip and run ``vodka-launcher.exe`` (RAZKA launcher; internal binary names are kept for updater & VODKA migration compatibility)."
+            '- `SHA256SUMS.txt` — checksums of both artifacts.'
+            ''
+            '### SHA-256'
+            '| File | SHA-256 |'
+            '| --- | --- |'
+            $table
+            ''
+            'Verify in PowerShell (compare with the table above or `SHA256SUMS.txt`):'
+            '```powershell'
+            "Get-FileHash -Algorithm SHA256 .\$($env:SETUP_NAME)"
+            "Get-FileHash -Algorithm SHA256 .\$($env:ZIP_NAME)"
+            '```'
+            'Verify SLSA build provenance with the GitHub CLI:'
+            '```powershell'
+            "gh attestation verify $($env:SETUP_NAME) --repo $repo"
+            "gh attestation verify $($env:ZIP_NAME) --repo $repo"
+            '```'
+            "Binaries are **not** Authenticode-signed (Windows SmartScreen may warn): always check the SHA-256 and [attestations]($server/$repo/attestations)."
+            ''
+            '### Source code & license (GPL-3.0-or-later)'
+            "RAZKA is free software under **GPL-3.0-or-later**, derived from [skuza-oss/vodka](https://github.com/skuza-oss/vodka) and upstream ``larp``; ``LICENSE`` ships in every package. Per **GPLv3 section 6**, the exact corresponding source for these binaries (tag ``$tag``, commit ``$($env:SHA)``):"
+            "- $sourceTag"
+            "- $sourceSha (immutable commit archive)"
+            'Proprietary GPU runtimes (AMD FidelityFX, D3D12 Agility, NVIDIA DLSS…) are **not** bundled; `scripts/get-runtimes.ps1` and the launcher fetch them from their publishers.'
+            ''
+            '---'
+            ''
+            $generated
+          )
+          $body = $lines -join "`n"
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path 'dist') 'release-body.md'), $body, [Text.UTF8Encoding]::new($false))
+          Set-Output 'body' 'dist/release-body.md'
+          Set-Output 'title' "RAZKA $tag"
+          $global:LASTEXITCODE = $null
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ steps.meta.outputs.sha }}
+          name: ${{ steps.notes.outputs.title }}
+          body_path: ${{ steps.notes.outputs.body }}
+          draft: false
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
+          fail_on_unmatched_files: true
+          files: |
+            ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.setup }}
+            ${{ steps.pkg.outputs.sums }}
+
+      - name: Upload run artifact (installer + portable + checksums, 14 days)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RAZKA-${{ steps.meta.outputs.tag }}-win64
+          path: |
+            ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.setup }}
+            ${{ steps.pkg.outputs.sums }}
+          if-no-files-found: error
+          retention-days: 14

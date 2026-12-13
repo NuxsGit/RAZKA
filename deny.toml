@@ -1,0 +1,62 @@
+# cargo-deny policy for RAZKA (GPL-3.0-or-later), schema for cargo-deny >= 0.16.
+# Docs: https://embarkstudios.github.io/cargo-deny/
+# Applied by .github/workflows/security.yml to BOTH Cargo lockfiles:
+#   ./Cargo.toml  and  ./launcher/src-tauri/Cargo.toml
+#
+# Verified against the committed lockfiles: no git/alternate-registry sources,
+# unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0) and
+# ring 0.17.14 (Apache-2.0 AND ISC) are all covered by the allowlist below.
+
+[advisories]
+version = 2
+# Deny yanked crates; any RustSec advisory fails the job (cargo-audit also runs).
+yanked = "deny"
+# Time-boxed exceptions only, always with an id and a reason:
+# ignore = [{ id = "RUSTSEC-0000-0000", reason = "No fixed release yet; tracked in #123" }]
+ignore = []
+
+[licenses]
+version = 2
+# Licenses accepted in RAZKA's dependency graph. The project's own crates are
+# GPL-3.0-or-later; dependencies must remain GPL-3.0-compatible for distribution.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "GPL-3.0-or-later",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.8
+# Targeted per-crate exceptions (exact SPDX expression + justification):
+# exceptions = [{ crate = "some-crate", allow = ["MIT"], reason = "..." }]
+exceptions = []
+# For crates without an SPDX `license` field, pin the reviewed expression and
+# the LICENSE hash printed by `cargo deny check licenses`:
+# [[licenses.clarify]]
+# crate = "some-crate"
+# expression = "MIT AND Apache-2.0"
+# license-files = [{ path = "LICENSE", hash = 0x00000000 }]
+
+[bans]
+# Duplicate transitive majors are expected in a Tauri v2 + windows-rs workspace
+# (e.g. syn 1/2, windows-sys 0.59/0.61, miniz_oxide 0.8/0.9). They are surfaced
+# loudly for cleanup instead of failing unrelated PRs; explicit bans still fail.
+multiple-versions = "warn"
+highlight = "all"
+wildcards = "deny"
+# Hard-blocked crates (add as needed, always with a reason):
+# deny = [{ crate = "openssl-sys", reason = "Use rustls; avoid OpenSSL/GPLv3 coupling" }]
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# crates.io only: unreviewed git or third-party registry dependencies are denied.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

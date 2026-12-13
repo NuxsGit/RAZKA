@@ -1,0 +1,207 @@
+name: Security & Compliance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 3 * * 1' # Mondays 03:00 UTC
+  workflow_dispatch:
+
+# Least privilege by default; only the CodeQL job elevates security-events/actions.
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.ref != 'refs/heads/main' }}
+
+jobs:
+  # CVEs (both Cargo.lock + pnpm-lock.yaml), GPL-3.0 license policy, crate bans
+  # and source restrictions. ubuntu-latest is required because
+  # EmbarkStudios/cargo-deny-action is a Docker action.
+  dependencies:
+    name: Audit & licenses (cargo-audit, cargo-deny, pnpm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: RustSec audit — runtime workspace
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: .
+
+      - name: RustSec audit — Tauri launcher
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: launcher/src-tauri
+
+      # Both calls run from the repo root (the action's docker entrypoint only
+      # `cd`s inside a rustup subshell), so the single root deny.toml is used for
+      # both manifests. `arguments: ''` overrides the action's `--all-features`
+      # default: licenses/bans/sources are checked on the graph we actually ship,
+      # while rustsec/audit-check above already audits every crate in Cargo.lock
+      # (including optional features) for CVEs.
+      - name: cargo-deny — runtime (advisories, bans, licenses, sources)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          manifest-path: ./Cargo.toml
+          arguments: ''
+          log-level: warn
+
+      - name: cargo-deny — Tauri launcher
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          manifest-path: ./launcher/src-tauri/Cargo.toml
+          arguments: ''
+          log-level: warn
+
+      - name: Install pnpm 11 & Node.js 24
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: launcher/pnpm-lock.yaml
+
+      - name: pnpm audit (fails on high & critical)
+        working-directory: launcher
+        env:
+          COREPACK_ENABLE_AUTO_PIN: '0'
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm audit --audit-level=high
+
+  # Static analysis of the TypeScript launcher AND of the workflow files
+  # themselves. Both languages use build-mode: none (no compilation required).
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to Security → Code scanning
+      actions: read # required for the 'actions' language
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - javascript-typescript
+          - actions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-and-quality
+      - name: Analyze & upload SARIF
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          category: /language:${{ matrix.language }}
+          # Dependabot PRs receive a read-only token without security-events:write;
+          # still run the analysis, but skip SARIF upload/processing wait there.
+          upload: ${{ github.actor != 'dependabot[bot]' }}
+          wait-for-processing: ${{ github.actor != 'dependabot[bot]' }}
+
+  # Full-history secret scan (fetch-depth: 0 is required). Free on personal
+  # accounts (NuxsGit); org-owned repos need a GITLEAKS_LICENSE secret.
+  gitleaks:
+    name: Gitleaks — full git history
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_SUMMARY: 'true'
+
+  # Legal / DMCA guard: RAZKA must never ship original game data, DRM containers
+  # or proprietary GPU SDK binaries (runtimes are fetched by get-runtimes.ps1).
+  # Runs on Linux with PowerShell 7 (preinstalled) using only git + pwsh cmdlets.
+  proprietary-guard:
+    name: Proprietary files & >15 MiB binary guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan every tracked file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 1) Forbidden proprietary containers / game executables (case-insensitive).
+          $forbidden = '(?i)(\.(rpf|xex|xvc|msixvc|xbe|gdf|xcp|pkg|vpk)$|(^|/)game_scarlett_master([^/]*\.exe)?$)'
+          # 2) Proprietary GPU SDK / OS redistributables that must be downloaded at
+          #    install time, never committed (any extension, exact file names).
+          $sdkNames = @('amd_ags_x64.dll','amdxc64.dll','amdxcffx64.dll','amd_fidelityfx_dx12.dll','amd_fidelityfx_vk.dll','nvngx_dlss.dll','nvngx_dlssg.dll','nvngx_dlssd.dll','sl.interposer.dll','d3d12core.dll','dxcompiler.dll','dxil.dll')
+          # Reviewed allowlists (repo-relative POSIX paths). Keep empty by default.
+          $allowPath = @()  # reviewed non-executable proprietary fixtures, if ever needed
+          $allowLarge = @() # reviewed large assets, e.g. 'docs/capture.webm'
+          $allowBinary = @() # reviewed binary fixtures only
+          $maxBytes = 15MB
+          $violations = [System.Collections.Generic.List[string]]::new()
+          $files = @(& git -c core.quotePath=false ls-files)
+          if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed.' }
+          # Never follow symlinks outside the checkout when reading magic bytes.
+          $symlinks = @{}
+          & git -c core.quotePath=false ls-files -s | ForEach-Object {
+            if ($_ -match '^120000 [0-9a-f]+ \d+\t(.+)$') { $symlinks[$Matches[1]] = $true }
+          }
+          foreach ($path in $files) {
+            if ($allowPath -contains $path -or $symlinks.ContainsKey($path)) { continue }
+            $leaf = [IO.Path]::GetFileName($path)
+            if ($path -match $forbidden) {
+              $violations.Add("Forbidden proprietary path: $path"); continue
+            }
+            if ($sdkNames -contains $leaf.ToLowerInvariant()) {
+              $violations.Add("Forbidden proprietary SDK/OS binary: $path"); continue
+            }
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              $violations.Add("Missing tracked file in checkout: $path"); continue
+            }
+            $length = (Get-Item -LiteralPath $path).Length
+            if ($length -gt $maxBytes -and $allowLarge -notcontains $path) {
+              $violations.Add(('Oversize blob ({0:N2} MiB > 15 MiB): {1}' -f ($length / 1MB), $path)); continue
+            }
+            if ($allowBinary -contains $path) { continue }
+            # 3) Executable payload detection by magic bytes (catches renamed files):
+            #    MZ (PE .exe/.dll), ELF, Mach-O thin/fat (incl. Java class 0xCAFEBABE).
+            $b = @(Get-Content -LiteralPath $path -AsByteStream -TotalCount 4 -ErrorAction SilentlyContinue)
+            if ($b.Count -lt 2) { continue }
+            $isPe = ($b[0] -eq 0x4D -and $b[1] -eq 0x5A)
+            $isElf = ($b.Count -ge 4 -and $b[0] -eq 0x7F -and $b[1] -eq 0x45 -and $b[2] -eq 0x4C -and $b[3] -eq 0x46)
+            $isMachO = $false
+            if ($b.Count -ge 4) {
+              # Compare uppercase hex strings: no signed/unsigned integer pitfalls.
+              $hex = ($b[0..3] | ForEach-Object { $_.ToString('X2') }) -join ''
+              $isMachO = $hex -in @('FEEDFACE','FEEDFACF','CEFAEDFE','CFFAEDFE','CAFEBABE','BEBAFECA')
+            }
+            if ($isPe -or $isElf -or $isMachO) {
+              $violations.Add("Executable binary payload committed (PE/ELF/Mach-O): $path")
+            }
+          }
+          if ($violations.Count -gt 0) {
+            foreach ($v in $violations) { Write-Host "::error::$v" }
+            throw "Proprietary-file guard failed with $($violations.Count) violation(s)."
+          }
+          Write-Host "OK: $($files.Count) tracked files checked — no proprietary game/SDK files, no blob > 15 MiB, no executable payloads."
