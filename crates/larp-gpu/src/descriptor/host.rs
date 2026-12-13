@@ -456,11 +456,7 @@ impl HostHeap {
                     let bytes = u64::from(larp_shader::emit::SLOT_STRIDES_COUNT) * 4;
                     // Read by shaders, only written by the CPU: in the card's
                     // memory, as the lists' scratch memory.
-                    let made = host.card_mapped_buffer(crate::hostmem::Pool::Bind, bytes);
-                    let (buffer, data) = match made {
-                        Some(made) => made,
-                        None => host.upload_buffer(crate::hostmem::Pool::Bind, bytes)?,
-                    };
+                    let (buffer, data) = host.dynamic_buffer(crate::hostmem::Pool::Bind, bytes)?;
                     // SAFETY: the buffer's whole mapping; a live buffer.
                     let gpu = unsafe {
                         std::ptr::write_bytes(data, 0, bytes as usize);

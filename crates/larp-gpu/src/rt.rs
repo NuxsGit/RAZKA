@@ -1095,9 +1095,7 @@ fn upload_live_tables(table: &[u64], offsets: &[u32]) -> Option<LiveGpu> {
         None => {
             let host = host()?;
             let cap = total.max(LIVE_SLAB_MIN);
-            let (resource, data) = host
-                .card_mapped_buffer(crate::hostmem::Pool::RayTracing, cap)
-                .or_else(|| host.upload_buffer(crate::hostmem::Pool::RayTracing, cap))?;
+            let (resource, data) = host.dynamic_buffer(crate::hostmem::Pool::RayTracing, cap)?;
             crate::host::name(&resource, || "host ray tracing: live bottom-level table slab".into());
             // SAFETY: a live buffer.
             let gpu = unsafe { resource.GetGPUVirtualAddress() };

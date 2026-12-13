@@ -14,6 +14,44 @@ pub(crate) fn release_held() -> bool {
     *ENABLED.get_or_init(|| enabled("LARP_OPT_RELEASE_HELD"))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReaperPolicy {
+    Auto,
+    On,
+    Off,
+}
+
+impl ReaperPolicy {
+    fn parse(value: Option<&std::ffi::OsStr>) -> Self {
+        match larp_core::switch::word_in("LARP_REAPER", value, &REAPER_WORDS) {
+            None | Some("auto") => Self::Auto,
+            Some("1" | "on" | "true" | "yes") => Self::On,
+            Some("0" | "off" | "false" | "no") => Self::Off,
+            Some(_) => unreachable!("REAPER_WORDS and the match arms must agree"),
+        }
+    }
+
+    const fn active(self, rdna4: bool, legacy: bool) -> bool {
+        match self {
+            Self::Auto => rdna4 || legacy,
+            Self::On => true,
+            Self::Off => false,
+        }
+    }
+}
+
+const REAPER_WORDS: [&str; 9] = ["auto", "1", "on", "true", "yes", "0", "off", "false", "no"];
+
+/// `LARP_REAPER=auto|on|off`: offload fence-complete retirement to
+/// `larp-reaper`. `auto` selects RDNA 4, and preserves the historical
+/// coupling for callers that explicitly enabled `LARP_OPT_RELEASE_HELD`
+/// without coupling the two features for new RDNA 4 runs.
+pub(crate) fn reaper_enabled() -> bool {
+    static POLICY: OnceLock<ReaperPolicy> = OnceLock::new();
+    let policy = *POLICY.get_or_init(|| ReaperPolicy::parse(std::env::var_os("LARP_REAPER").as_deref()));
+    policy.active(larp_shader::emit::host_is_rdna4(), release_held())
+}
+
 // Streaming bursts can touch several thousand descriptors in one drain.
 // Allocate the padded locks directly on the heap (256 KiB at most).
 const STRIPES: usize = 4096;
@@ -202,11 +240,11 @@ const MOST_BYTES: u64 = 64 << 20;
 const SLICE: usize = 256;
 
 struct Reaped {
-    resource: ID3D12Resource,
+    object: crate::host::Retired,
+    /// Admission weight, capped at `MOST_BYTES` so one oversized resource
+    /// can occupy an empty backlog without overflowing its accounting.
     bytes: u64,
 }
-// SAFETY: D3D12 resources are free-threaded. The worker drops these references.
-unsafe impl Send for Reaped {}
 
 struct Backlog {
     pending: VecDeque<Reaped>,
@@ -221,23 +259,36 @@ static BACKLOG: Mutex<Backlog> = Mutex::new(Backlog {
 });
 static WAKE: Condvar = Condvar::new();
 
-fn last_bytes(resource: &ID3D12Resource) -> u64 {
+fn last_bytes(object: &crate::host::Retired) -> u64 {
+    let Some(resource) = object.0.downcast_ref::<ID3D12Resource>() else {
+        return 0;
+    };
     if crate::host::references(resource) != 1 {
         return 0;
     }
     // SAFETY: a live resource.
     let desc = unsafe { resource.GetDesc() };
     if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
-        return desc.Width;
+        return desc.Width.min(MOST_BYTES);
     }
     let texels = desc.Width * u64::from(desc.Height) * u64::from(desc.DepthOrArraySize);
-    texels * 4 * if desc.MipLevels > 1 { 4 } else { 3 } / 3
+    (texels * 4 * if desc.MipLevels > 1 { 4 } else { 3 } / 3).min(MOST_BYTES)
+}
+
+/// Whether an item of `bytes` (already capped at `MOST_BYTES`) fits. An
+/// oversized item admitted to an empty queue weighs `MOST_BYTES` and drains
+/// as a solo batch instead of releasing a large COM resource on the submit
+/// thread. Zero-weight wrappers remain bounded by `MOST_OBJECTS`.
+fn admits(objects: usize, queued_bytes: u64, bytes: u64) -> bool {
+    debug_assert!(queued_bytes <= MOST_BYTES && bytes <= MOST_BYTES);
+    objects < MOST_OBJECTS && (objects == 0 || bytes <= MOST_BYTES - queued_bytes)
 }
 
 fn reaper() {
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
     };
+    tracing::info!("resource reaper: worker started for fence-complete retirements");
     // SAFETY: sets the priority of this worker only.
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -255,7 +306,7 @@ fn reaper() {
         let count = slice.len();
         let bytes: u64 = slice.iter().map(|r: &Reaped| r.bytes).sum();
         for item in slice.drain(..) {
-            drop(item.resource);
+            drop(item.object);
         }
         crate::host::invalidate_target_views();
         {
@@ -267,11 +318,12 @@ fn reaper() {
     }
 }
 
-/// Drop fence-complete resources on the worker whenever its backlog has
-/// room. A full backlog or unavailable worker falls back to dropping here.
-pub(crate) fn reap(resources: impl IntoIterator<Item = ID3D12Resource>) {
-    let mut resources = resources.into_iter().peekable();
-    if resources.peek().is_none() {
+/// Drop fence-complete objects and their D3D12 resources on the worker
+/// whenever its backlog has room. A full backlog or unavailable worker
+/// falls back to dropping here, outside the host's retirement locks.
+pub(crate) fn reap(objects: impl IntoIterator<Item = crate::host::Retired>) {
+    let mut objects = objects.into_iter().peekable();
+    if objects.peek().is_none() {
         return;
     }
     static STARTED: OnceLock<bool> = OnceLock::new();
@@ -286,16 +338,16 @@ pub(crate) fn reap(resources: impl IntoIterator<Item = ID3D12Resource>) {
     }) {
         return;
     }
-    let items: Vec<_> = resources
-        .map(|resource| Reaped {
-            bytes: last_bytes(&resource),
-            resource,
+    let items: Vec<_> = objects
+        .map(|object| Reaped {
+            bytes: last_bytes(&object),
+            object,
         })
         .collect();
     let mut overflow = Vec::new();
     let mut backlog = lock(&BACKLOG);
     for item in items {
-        if backlog.objects == MOST_OBJECTS || item.bytes > MOST_BYTES - backlog.bytes {
+        if !admits(backlog.objects, backlog.bytes, item.bytes) {
             overflow.push(item);
             continue;
         }
@@ -309,4 +361,52 @@ pub(crate) fn reap(resources: impl IntoIterator<Item = ID3D12Resource>) {
         WAKE.notify_one();
     }
     drop(overflow);
+}
+
+#[cfg(test)]
+mod reaper_tests {
+    use super::{MOST_BYTES, MOST_OBJECTS, ReaperPolicy, admits};
+    use std::ffi::OsStr;
+
+    #[test]
+    fn policy_preserves_fallbacks_and_the_legacy_opt_in() {
+        let parse = |value: Option<&str>| ReaperPolicy::parse(value.map(OsStr::new));
+        for value in [None, Some(""), Some("auto")] {
+            let policy = parse(value);
+            assert_eq!(policy, ReaperPolicy::Auto);
+            assert!(policy.active(true, false));
+            assert!(!policy.active(false, false));
+            assert!(policy.active(false, true), "legacy LARP_OPT_RELEASE_HELD also used the reaper");
+        }
+        assert!(parse(Some("on")).active(false, false));
+        assert!(!parse(Some("off")).active(true, true), "an explicit off wins over both defaults");
+    }
+
+    #[test]
+    fn bounded_backlog_admits_an_oversized_solo_resource_without_underflow() {
+        assert!(admits(0, 0, MOST_BYTES));
+        assert!(!admits(1, MOST_BYTES, 1));
+        assert!(admits(1, MOST_BYTES, 0), "wrappers are still object-bounded");
+        assert!(!admits(MOST_OBJECTS, 0, 0));
+        assert!(admits(2, MOST_BYTES / 2, MOST_BYTES / 2));
+        assert!(!admits(2, MOST_BYTES / 2, MOST_BYTES / 2 + 1));
+    }
+
+    #[test]
+    fn worker_drops_type_erased_wrappers_not_only_resources() {
+        struct Signal(Option<std::sync::mpsc::Sender<std::thread::ThreadId>>);
+        impl Drop for Signal {
+            fn drop(&mut self) {
+                let _ = self.0.take().expect("signalled once").send(std::thread::current().id());
+            }
+        }
+
+        let caller = std::thread::current().id();
+        let (sent, received) = std::sync::mpsc::channel();
+        super::reap([crate::host::Retired(Box::new(Signal(Some(sent))))]);
+        let dropped_by = received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the reaper drops a non-resource wrapper");
+        assert_ne!(dropped_by, caller);
+    }
 }

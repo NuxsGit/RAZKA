@@ -10,7 +10,8 @@
 //! the clock to presentation if a title paces by them.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::sync::Mutex;
+use std::collections::VecDeque;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -165,6 +166,133 @@ pub fn current() -> u64 {
     FRAME.load(Ordering::Relaxed)
 }
 
+/// `LARP_FRAMES_AHEAD=auto|0|1|2|3|4`: CPU/GPU frame overlap. `auto`
+/// selects two frames in flight on RDNA 4 (GPU executes N while the CPU
+/// records N+1) and leaves the historical pacing on other adapters. `on`
+/// is an alias for `2`; `off`/`0` disables this gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameAhead {
+    Auto,
+    Count(u32),
+}
+
+impl FrameAhead {
+    fn parse(value: Option<&std::ffi::OsStr>) -> Option<Self> {
+        let said = value?.to_str()?.trim();
+        if said.is_empty() || said.eq_ignore_ascii_case("auto") {
+            return Some(Self::Auto);
+        }
+        if said.eq_ignore_ascii_case("on") {
+            return Some(Self::Count(2));
+        }
+        if said.eq_ignore_ascii_case("off") {
+            return Some(Self::Count(0));
+        }
+        said.parse::<u32>().ok().filter(|&n| n <= 4).map(Self::Count)
+    }
+
+    const fn resolve(self, rdna4: bool) -> u32 {
+        match self {
+            Self::Auto => if rdna4 { 2 } else { 0 },
+            Self::Count(n) => n,
+        }
+    }
+}
+
+fn configured_frames_ahead() -> u32 {
+    static ASKED: OnceLock<FrameAhead> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        let raw = std::env::var_os("LARP_FRAMES_AHEAD");
+        FrameAhead::parse(raw.as_deref()).unwrap_or_else(|| {
+            if raw.is_some() {
+                tracing::warn!(?raw, "LARP_FRAMES_AHEAD: expected auto, on, off, or 0..=4; using auto");
+            }
+            FrameAhead::Auto
+        })
+    });
+    asked.resolve(larp_shader::emit::host_is_rdna4())
+}
+
+/// Effective frame depth, or zero when synchronous GPU timing or a frame
+/// generator already owns presentation depth.
+pub(crate) fn frames_ahead() -> u32 {
+    let ahead = configured_frames_ahead();
+    if ahead == 0 || !crate::host::late() {
+        return 0;
+    }
+    if crate::dlssfg::running().is_some() || crate::xefg::presents() {
+        return 0;
+    }
+    ahead
+}
+
+/// Recent asynchronous present submission tags. Eight entries bound memory
+/// even if a title stops waiting for origin events; normal pacing needs only
+/// the most recent `frames_ahead` (at most four).
+#[derive(Default)]
+struct Pipeline {
+    presented: u64,
+    recent: VecDeque<(u64, u64)>,
+}
+
+impl Pipeline {
+    fn note(&mut self, flown: u64) {
+        self.presented = self.presented.saturating_add(1);
+        self.recent.push_back((self.presented, flown));
+        if self.recent.len() > 8 {
+            self.recent.pop_front();
+        }
+    }
+
+    /// After P presents, starting another frame with `ahead` in flight
+    /// requires present `P - ahead + 1` to have landed.
+    fn due(&self, ahead: u32, finished: u64) -> Option<u64> {
+        let ahead = u64::from(ahead);
+        if ahead == 0 || self.presented < ahead {
+            return None;
+        }
+        let target = self.presented - ahead + 1;
+        let tag = self
+            .recent
+            .iter()
+            .find(|&&(sequence, _)| sequence == target)
+            .or_else(|| self.recent.front().filter(|&&(sequence, _)| sequence > target))
+            .map(|&(_, tag)| tag)?;
+        (tag > finished).then_some(tag)
+    }
+}
+
+static PIPELINE: Mutex<Pipeline> = Mutex::new(Pipeline {
+    presented: 0,
+    recent: VecDeque::new(),
+});
+
+/// An asynchronous present copy flew as host submission `flown`.
+pub(crate) fn present_sent(flown: u64) {
+    if flown == 0 || frames_ahead() == 0 {
+        return;
+    }
+    PIPELINE.lock().unwrap_or_else(|e| e.into_inner()).note(flown);
+}
+
+/// At an origin event that begins a frame, wait for the oldest allowed
+/// present. Never hold `PIPELINE` across the GPU wait.
+fn wait_pipeline() {
+    let ahead = frames_ahead();
+    let mut pipeline = PIPELINE.lock().unwrap_or_else(|e| e.into_inner());
+    if ahead == 0 {
+        if pipeline.presented != 0 {
+            *pipeline = Pipeline::default();
+        }
+        return;
+    }
+    let due = pipeline.due(ahead, crate::host::finished());
+    drop(pipeline);
+    if let Some(tag) = due {
+        crate::host::wait_presented(tag);
+    }
+}
+
 /// Per event kind (origin, vblank, flip and later kinds): the last tick a
 /// wait for it ended on.
 static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
@@ -247,6 +375,9 @@ pub(crate) extern "system" fn wait(
     }
     // A frame begun on a time-out takes no tick: its flip still does.
     if origin && (hr == S_OK || flags & TOKEN_ON_TIMEOUT != 0) {
+        // Only a call that actually begins a frame is gated; a non-blocking
+        // origin poll without TOKEN_ON_TIMEOUT retains its timeout semantics.
+        wait_pipeline();
         // Tokens count frames (consecutive), not ticks.
         let frame = FRAME.fetch_add(1, Ordering::Relaxed) + 1;
         // The title's frame as it begins one: the origin event's new token.
@@ -292,6 +423,47 @@ pub(crate) extern "system" fn statistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frames_ahead_policy_defaults_to_two_only_on_rdna4() {
+        let parse = |value: Option<&str>| FrameAhead::parse(value.map(std::ffi::OsStr::new));
+        assert_eq!(parse(None), None);
+        for value in [Some(""), Some("auto"), Some(" AUTO ")] {
+            let mode = parse(value).expect("automatic mode");
+            assert_eq!(mode, FrameAhead::Auto);
+            assert_eq!(mode.resolve(true), 2);
+            assert_eq!(mode.resolve(false), 0);
+        }
+        assert_eq!(parse(Some("on")), Some(FrameAhead::Count(2)));
+        assert_eq!(parse(Some("off")), Some(FrameAhead::Count(0)));
+        for n in 0..=4 {
+            assert_eq!(parse(Some(&n.to_string())), Some(FrameAhead::Count(n)));
+        }
+        for invalid in ["5", "-1", "later", "2.0"] {
+            assert_eq!(parse(Some(invalid)), None);
+        }
+    }
+
+    #[test]
+    fn frame_pipeline_waits_for_exact_older_present_only_while_unfinished() {
+        let mut pipeline = Pipeline::default();
+        pipeline.note(10);
+        assert_eq!(pipeline.due(2, 0), None, "one present leaves room for N+1");
+        pipeline.note(11);
+        assert_eq!(pipeline.due(2, 9), Some(10));
+        assert_eq!(pipeline.due(2, 10), None);
+        pipeline.note(12);
+        assert_eq!(pipeline.due(2, 10), Some(11));
+        assert_eq!(pipeline.due(2, 11), None);
+        assert_eq!(pipeline.due(1, 11), Some(12));
+        assert_eq!(pipeline.due(0, 0), None);
+
+        for tag in 13..=30 {
+            pipeline.note(tag);
+        }
+        assert_eq!(pipeline.recent.len(), 8);
+        assert_eq!(pipeline.due(2, 28), Some(29));
+    }
 
     #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {

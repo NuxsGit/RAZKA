@@ -150,6 +150,9 @@ fn prune(p: &mut Paging, retired: &mut Vec<ID3D12Resource>) {
 /// kept alive until the GPU completes the batch.
 pub(crate) unsafe fn execute(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
     gate(queue);
+    // Dynamic CBV/vertex scratch and CPU-written tables may reside in a
+    // write-combined GPU_UPLOAD heap. Drain this thread before the GPU reads.
+    crate::gpuupload::drain_writes();
     // SAFETY: the caller meets ExecuteCommandLists' requirements.
     unsafe { queue.ExecuteCommandLists(lists) };
 }

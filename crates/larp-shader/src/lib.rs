@@ -72,6 +72,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/postfx.rs"),
         include_str!("emit/rect.rs"),
         include_str!("emit/rayquery.rs"),
+        include_str!("emit/rdna4.rs"),
         include_str!("emit/sampler.rs"),
         include_str!("emit/shader.rs"),
         include_str!("emit/sites.rs"),
@@ -113,6 +114,7 @@ pub const SWITCHES: &[&str] = &[
     "LARP_MESH_EXACT",
     "LARP_NO_LIVE_QUADS",
     "LARP_PLAIN_INTS",
+    "LARP_RDNA4_SHADER",
     "LARP_SHADER_LOOP_LIMIT",
     "LARP_SHADER_OPT",
 ];

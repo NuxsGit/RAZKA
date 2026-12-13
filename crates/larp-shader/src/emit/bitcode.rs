@@ -91,6 +91,7 @@ pub(crate) struct Ty(u32);
 enum TypeDef {
     Void,
     Int(u32),
+    Half,
     Float,
     Double,
     /// Pointee and address space.
@@ -289,6 +290,7 @@ pub(crate) struct Module {
     ty_i1: Option<Ty>,
     ty_i8: Option<Ty>,
     ty_i32: Option<Ty>,
+    ty_f16: Option<Ty>,
     ty_f32: Option<Ty>,
     consts: Vec<(Ty, Const)>,
     const_ids: FxHashMap<(Ty, Const), u32>,
@@ -322,6 +324,7 @@ impl Module {
             TypeDef::Int(1) => self.ty_i1 = Some(t),
             TypeDef::Int(8) => self.ty_i8 = Some(t),
             TypeDef::Int(32) => self.ty_i32 = Some(t),
+            TypeDef::Half => self.ty_f16 = Some(t),
             TypeDef::Float => self.ty_f32 = Some(t),
             _ => {}
         }
@@ -356,6 +359,12 @@ impl Module {
             _ => {}
         }
         self.ty(TypeDef::Int(bits))
+    }
+    pub fn half(&mut self) -> Ty {
+        if let Some(t) = self.ty_f16 {
+            return t;
+        }
+        self.ty(TypeDef::Half)
     }
     pub fn float(&mut self) -> Ty {
         if let Some(t) = self.ty_f32 {
@@ -412,6 +421,10 @@ impl Module {
         let t = self.int(1);
         self.int_const(t, -i64::from(v))
     }
+    pub fn f16(&mut self, bits: u16) -> V {
+        let t = self.half();
+        self.constant(t, Const::Float(u32::from(bits)))
+    }
     pub fn f32(&mut self, bits: u32) -> V {
         let t = self.float();
         self.constant(t, Const::Float(bits))
@@ -445,8 +458,12 @@ impl Module {
     /// The value of an f32 constant; `None` for anything else.
     pub fn f32_value(&self, v: V) -> Option<f32> {
         match v {
-            V::Const(i) => match self.consts[i as usize].1 {
-                Const::Float(bits) => Some(f32::from_bits(bits)),
+            V::Const(i) => match &self.consts[i as usize] {
+                (ty, Const::Float(bits))
+                    if self.types[ty.0 as usize] == TypeDef::Float =>
+                {
+                    Some(f32::from_bits(*bits))
+                }
                 _ => None,
             },
             _ => None,
@@ -459,7 +476,11 @@ impl Module {
             match v {
                 V::Const(i) => {
                     return match self.consts[i as usize].1 {
-                        Const::Float(bits) => Some(f32::from_bits(bits)),
+                        Const::Float(bits)
+                            if self.types[self.consts[i as usize].0.0 as usize] == TypeDef::Float =>
+                        {
+                            Some(f32::from_bits(bits))
+                        }
                         Const::Int(bits)
                             if matches!(self.types[self.consts[i as usize].0.0 as usize], TypeDef::Int(32)) =>
                         {
@@ -1145,6 +1166,7 @@ impl Module {
         for t in &self.types {
             match t {
                 TypeDef::Void => w.record(2, &[]),
+                TypeDef::Half => w.record(10, &[]),
                 TypeDef::Float => w.record(3, &[]),
                 TypeDef::Double => w.record(4, &[]),
                 TypeDef::Int(b) => w.record(7, &[u64::from(*b)]),
@@ -1713,6 +1735,36 @@ mod tests {
             let expected: Vec<u8> = w_ref.words.iter().flat_map(|w| w.to_le_bytes()).collect();
             assert_eq!(got, expected);
         }
+    }
+
+    #[test]
+    fn native_half_types_casts_and_constants_write_llvm37() {
+        let mut m = Module::default();
+        let half = m.half();
+        let i16t = m.int(16);
+        let i32t = m.int(32);
+        let void = m.void();
+        let h_one = m.f16(0x3c00);
+        assert_eq!(m.f32_value(h_one), None, "half bits are not an f32 constant");
+
+        let fty = m.func_ty(void, vec![]);
+        m.ptr(fty);
+        m.function("main", fty, None, true);
+        let entry = m.new_block();
+        let sum = m.bin(entry, Bin::Add, h_one, h_one);
+        let half_bits = m.cast(entry, Cast::Bitcast, sum, i16t);
+        let low = m.cast(entry, Cast::ZExt, half_bits, i32t);
+        let bits = m.i32(0x3c00);
+        let narrow = m.cast(entry, Cast::Trunc, bits, i16t);
+        let from_bits = m.cast(entry, Cast::Bitcast, narrow, half);
+        let other = m.cast(entry, Cast::Bitcast, from_bits, i16t);
+        let other = m.cast(entry, Cast::ZExt, other, i32t);
+        m.bin(entry, Bin::Add, low, other);
+        m.terminate(entry, Term::Ret);
+
+        let bytes = m.write();
+        assert!(bytes.starts_with(b"BC\xC0\xDE"));
+        assert!(m.types.contains(&TypeDef::Half));
     }
 
     #[test]

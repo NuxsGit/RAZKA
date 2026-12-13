@@ -180,6 +180,16 @@ export interface LiveTelemetry {
   fps: number | null
   frameMs: number | null
   hasIntervalTotal?: boolean
+  /** Number of presents in the full reporting window. */
+  frameSamples?: number
+  shortestMs?: number
+  p50Ms?: number
+  p95Ms?: number
+  p99Ms?: number
+  longestMs?: number
+  /** Most recent one-second runtime sample, independent of the window above. */
+  cpuMs?: number
+  gpuMs?: number
 }
 
 export interface Bindings {

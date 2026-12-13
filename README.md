@@ -217,6 +217,7 @@ Pre-translate shaders into `LARP_CACHE_DIR\shaders` before launching (also avail
 | `LARP_KEEP_GRAPHICS_PIPELINES=base` | Retain extra base pipelines in RAM (`all` includes quad variants). |
 | `LARP_RR_PREWARM_SR=0` | Skip early fallback upscaler creation on high-VRAM GPUs. |
 | `LARP_DLSS_KEEP_SR=0` | Release Super Resolution while Ray Reconstruction is active to save VRAM. |
+| `LARP_RDNA4_SHADER=auto\|on\|off` | Select the RDNA 4 shader profile. `auto` (default) requires a Navi 4x adapter plus D3D12 wave64, wave-op, native-FP16 and int64 support. It emits native FP16/FMA and packed 16-bit integer DXIL, and uses native integer DXIL forms instead of the RDNA 3 compiler workaround. `on` allows a compatible non-Navi adapter for diagnostics but still requires every capability; `off` restores the generic lowering. FP16 operations under round-toward-zero keep the exact fallback. Changing the mode automatically keys a separate shader cache. Set `LARP_PLAIN_INTS=1` to retain the integer workaround explicitly. |
 
 Scheduling, pipeline retention, and long-frame diagnostics incorporate work from [recompdev/Tequila v0.1.0](https://github.com/recompdev/tequila/tree/b1bafc74a939a183e36f98b175cb277c15a50b1f) under the GNU GPL.
 
@@ -238,14 +239,21 @@ Scheduling, pipeline retention, and long-frame diagnostics incorporate work from
 .\scripts\build-release.ps1           # Build release ZIP & installer under dist\ (-SkipInstaller for portable)
 ```
 
-For local builds tuned specifically to your Ryzen + Radeon CPU (`AVX2` / `BMI2`):
+### Native Local Build (RDNA 4 Tuning)
+
+For a binary tuned to the exact CPU of the build machine, use the `release-native` profile (`opt-level = 3`, Fat LTO, one codegen unit and `panic = "abort"`) and set `RUSTFLAGS="-C target-cpu=native"`:
 
 ```powershell
+$previousRustflags = $env:RUSTFLAGS
 $env:RUSTFLAGS = "-C target-cpu=native"
-cargo build --release
+try {
+    cargo build --locked --profile release-native -p larp --target x86_64-pc-windows-msvc
+} finally {
+    $env:RUSTFLAGS = $previousRustflags
+}
 ```
 
-*(Keep `shader-replace` beside the runtime executable when moving a build, or set `LARP_SHADER_REPLACE`. Keep Cargo `target` directories separate between checkouts to avoid stale artifacts.)*
+The executable is written under `target\x86_64-pc-windows-msvc\release-native\`. Keep `shader-replace` beside it as with other builds, or set `LARP_SHADER_REPLACE`. Do not use `scripts\build-release.ps1` for this variant: that script intentionally selects the portable `x86-64-v3` baseline. A `target-cpu=native` binary can use instructions unavailable on another PC and is intended for local benchmarking, not redistribution. Keep Cargo `target` directories separate between checkouts to avoid stale artifacts.
 
 ---
 

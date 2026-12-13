@@ -556,8 +556,9 @@ pub(crate) fn copy_line(frames: f64) {
     );
 }
 
-/// A retired object, dropped on whatever thread finishes the submission.
-struct Retired(#[allow(dead_code)] Box<dyn std::any::Any>);
+/// A fence-complete object, dropped by `larp-reaper` when enabled or on the
+/// thread finishing the submission as a fallback.
+pub(crate) struct Retired(pub(crate) Box<dyn std::any::Any>);
 // SAFETY: what is retired is D3D12 objects (free-threaded) and the
 // reference-counted wrappers holding them, dropped once.
 unsafe impl Send for Retired {}
@@ -1081,9 +1082,7 @@ pub(crate) fn retire<T: 'static>(object: T) {
         }
     }
     RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
-    if crate::renderopt::release_held()
-        && std::any::TypeId::of::<T>() == std::any::TypeId::of::<ID3D12Resource>()
-    {
+    if crate::renderopt::reaper_enabled() {
         drop_retired([Retired(Box::new(object))]);
     } else {
         invalidate_target_views();
@@ -1115,8 +1114,8 @@ fn drop_retired(objects: impl IntoIterator<Item = Retired>) {
         return;
     }
     invalidate_target_views();
-    if crate::renderopt::release_held() {
-        crate::renderopt::reap(objects.filter_map(|object| object.0.downcast::<ID3D12Resource>().ok().map(|r| *r)));
+    if crate::renderopt::reaper_enabled() {
+        crate::renderopt::reap(objects);
     } else {
         objects.for_each(drop);
     }
@@ -2145,12 +2144,15 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
         let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
+        let rdna4 = amd && larp_shader::emit::rdna4_device(desc.DeviceId);
         // Set these before any worker, heap probe, or translation cache key
         // is made (vodka-rdna 830c64b, 48f5910). The console DXGI shim
         // always reports AMD and is not the host's adapter.
         larp_shader::emit::set_host_nvidia(nvidia);
         larp_shader::emit::set_host_amd(amd);
         larp_shader::emit::set_host_rdna2(rdna2);
+        larp_shader::emit::set_host_rdna4(rdna4);
+        crate::gpuupload::initialize(&device, rdna4);
         if amd {
             crate::pipeline::set_glass_safe_device(desc.DeviceId);
         }
@@ -2165,6 +2167,7 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
             device = format_args!("{:#06x}", desc.DeviceId),
             vram_mib = desc.DedicatedVideoMemory >> 20,
             rdna2,
+            rdna4,
             "host device: selected hardware adapter"
         );
         if nvidia {
@@ -2182,13 +2185,31 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         // the card is slower with the shaders it then keeps is not known.
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32
-        let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
-        if device
-            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
-            .is_ok()
-        {
-            tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
-            larp_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
+        let shader_features = larp_shader::emit::rdna4::probe(&device);
+        larp_shader::emit::set_host_max_wave(shader_features.wave_max);
+        larp_shader::emit::rdna4::set_features(shader_features);
+        let shader_mode = larp_shader::emit::rdna4::mode();
+        let rdna4_shader = larp_shader::emit::rdna4::enabled();
+        tracing::info!(
+            min = shader_features.wave_min,
+            max = shader_features.wave_max,
+            wave_ops = shader_features.wave_ops,
+            native_fp16 = shader_features.native_fp16,
+            int64 = shader_features.int64,
+            atomic64_typed = shader_features.atomic64_typed,
+            atomic64_shared = shader_features.atomic64_shared,
+            atomic64_heap = shader_features.atomic64_heap,
+            mode = shader_mode.name(),
+            enabled = rdna4_shader,
+            "host device: shader capabilities"
+        );
+        if let Some(value) = larp_shader::emit::rdna4::unknown_setting() {
+            tracing::warn!(value, "unknown LARP_RDNA4_SHADER; using auto");
+        }
+        if shader_mode == larp_shader::emit::rdna4::Mode::On && !rdna4_shader {
+            tracing::warn!("LARP_RDNA4_SHADER=on ignored: D3D12 did not report wave64, wave ops, native FP16 and int64 support");
+        } else if rdna4 && !shader_features.supports_profile() {
+            tracing::warn!(?shader_features, "RDNA 4 shader profile unavailable: required D3D12 shader capability is missing");
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -2221,12 +2242,14 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         if amd {
             tracing::info!(
                 rdna2,
+                rdna4_shader,
+                plain_ints = larp_shader::emit::plain_ints_enabled(),
                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
                 heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
                 coherent_views = larp_shader::emit::coherent_views_enabled(),
                 no_live_quads = larp_shader::emit::no_live_quads(),
                 kills_go_on = larp_shader::emit::kills_go_on_key().as_deref().unwrap_or("off"),
-                "host device: AMD card, its workarounds are on"
+                "host device: AMD shader policies"
             );
         }
         if let Some(programs) = larp_shader::emit::kills_go_on_elsewhere() {
@@ -3316,13 +3339,7 @@ pub(crate) static SCRATCH_ON_CARD: [std::sync::atomic::AtomicU64; 2] = [const { 
 /// ([`SCRATCH_ON_CARD`]) if the host can, else upload memory.
 #[track_caller]
 fn scratch_buffer(host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
-    if let Some(made) = host.card_mapped_buffer(Pool::Bind, size) {
-        crate::made::at("card-mapped buffer", size);
-        SCRATCH_ON_CARD[0].fetch_add(1, Ordering::Relaxed);
-        SCRATCH_ON_CARD[1].fetch_add(size, Ordering::Relaxed);
-        return Some(made);
-    }
-    host.upload_buffer(Pool::Bind, size)
+    host.dynamic_buffer(Pool::Bind, size)
 }
 
 /// The two sizes handed out by HostList::scratch_at share one byte limit.
@@ -3396,6 +3413,11 @@ fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
         let mut heap = D3D12_HEAP_PROPERTIES::default();
         buffer.GetHeapProperties(Some(&mut heap), None).is_ok() && heap.Type.0 == 5 // GPU_UPLOAD
     };
+    if card {
+        crate::made::at("card-mapped buffer", size);
+        SCRATCH_ON_CARD[0].fetch_add(1, Ordering::Relaxed);
+        SCRATCH_ON_CARD[1].fetch_add(size, Ordering::Relaxed);
+    }
     ALIVE[1].fetch_add(1, Ordering::Relaxed);
     ALIVE[2].fetch_add(size, Ordering::Relaxed);
     Some(Chunk {
@@ -3898,7 +3920,9 @@ impl HeapScatter {
         }
         drop(bufs);
         let cap = need_bytes.max(256 * 1024).next_multiple_of(256 * 1024);
-        let (buffer, data) = host.upload_buffer(Pool::Upload, cap)?;
+        // CPU-written scatter entries are read directly as an SRV. Keep
+        // them beside the GPU under ReBAR instead of fetching them over PCIe.
+        let (buffer, data) = host.dynamic_buffer(Pool::Upload, cap)?;
         name(&buffer, || "heap scatter entries".into());
         // SAFETY: a live upload buffer.
         let gpu_va = unsafe { buffer.GetGPUVirtualAddress() };
@@ -5394,6 +5418,7 @@ fn line() -> std::sync::MutexGuard<'static, Line> {
 
 /// Why flights were settled ([`LATE_STATS`]' places from 2 on).
 const WHY_SYNC: usize = 2;
+const WHY_FRAMES: usize = 3;
 const WHY_VALUE: usize = 4;
 const WHY_STALE: usize = 5;
 const WHY_READ: usize = 6;
@@ -5402,7 +5427,7 @@ const WHY_MOST: usize = 8;
 const WHY_FENCE: usize = 10;
 
 /// Since the last frame-rate line: submissions sent without a wait;
-/// settles; settles by reason ([`WHY_SYNC`]..; 3, 9 and 11 unused);
+/// settles; settles by reason ([`WHY_SYNC`]..; 9 and 11 unused);
 /// microseconds settles waited for the card; value waits met by a flight's
 /// bottom-of-pipe write; fence signals set behind flights.
 /// Then: the settles for title memory read, by what read it (a buffer
@@ -6749,6 +6774,15 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     note_hitch_us(HITCH_GPU_WAIT, us);
 }
 
+/// Called by the frame-origin gate, outside the submission and presenter
+/// locks: wait only for present submission `tag`, not for every later flight.
+pub(crate) fn wait_presented(tag: u64) {
+    if tag == 0 || !late() || finished() >= tag {
+        return;
+    }
+    relay_wait(WHY_FRAMES, |_| finished() >= tag);
+}
+
 /// What the thread that lands flights fetches card copies' pieces with
 /// ([`late`]): a list, a fence and an event of its own (the host's are
 /// behind the submission lock), and the memory the pieces come down to.
@@ -6892,7 +6926,7 @@ fn late_line(frames: f64) {
     let s: Vec<f64> = LATE_STATS.iter().map(|s| s.swap(0, Ordering::Relaxed) as f64 / frames).collect();
     tracing::debug!(
         "submissions sent ahead per frame: {:.1} in {:.1} settles, {:.1} ms waiting for the card in them; \
-         settled for: a synchronous submission or present {:.1}, a wait for a memory value {:.1}, \
+         settled for: a synchronous submission or present {:.1}, the frame pipeline {:.1}, a wait for a memory value {:.1}, \
          title memory changed under shader writes {:.1}, title memory read {:.1} (by a buffer copy {:.1}, a fill of upload memory {:.1}, \
          another copy {:.1}), a step of ours {:.1}, lists in the air {:.1}, \
          a blocking fence wait {:.1}; \
@@ -6901,6 +6935,7 @@ fn late_line(frames: f64) {
         s[1],
         s[12] / 1000.0,
         s[WHY_SYNC],
+        s[WHY_FRAMES],
         s[WHY_VALUE],
         s[WHY_STALE],
         s[WHY_READ],
@@ -6932,9 +6967,10 @@ fn late_line(frames: f64) {
         let w: Vec<f64> = LATE_WAITED.iter().map(|w| w.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames).collect();
         tracing::debug!(
             "of the waiting for the card in settles, per frame, by what settled: a synchronous submission or present {:.1} ms, \
-             a wait for a memory value {:.1}, title memory changed under shader writes {:.1}, \
+             the frame pipeline {:.1} ms, a wait for a memory value {:.1}, title memory changed under shader writes {:.1}, \
              title memory read {:.1}, a step of ours {:.1}, lists in the air {:.1}, a blocking fence wait {:.1}",
             w[WHY_SYNC],
+            w[WHY_FRAMES],
             w[WHY_VALUE],
             w[WHY_STALE],
             w[WHY_READ],
@@ -14703,6 +14739,24 @@ fn buffers() -> u32 {
     }
 }
 
+/// Matches DXGI's present queue to the explicit frame fence gate. When the
+/// gate is off, retain DXGI's default latency for older GPUs and diagnostics.
+fn apply_frame_latency(swap_chain: &IDXGISwapChain3) {
+    let ahead = crate::frame::frames_ahead();
+    if ahead == 0 {
+        return;
+    }
+    // SAFETY: a live swap chain; 1..=4 is within DXGI's supported range.
+    if let Err(e) = unsafe { swap_chain.SetMaximumFrameLatency(ahead) } {
+        tracing::warn!(error = %e, ahead, "frame pipeline: DXGI latency was not set; the present fence gate stays active");
+        return;
+    }
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        tracing::info!(frames_ahead = ahead, "frame pipeline: recording N+1 overlaps GPU frame N");
+    }
+}
+
 /// Whether the swap chain was made to present without waiting for the
 /// screen's refresh and with tearing allowed (the system says it can:
 /// `DXGI_FEATURE_PRESENT_ALLOW_TEARING`). A present that names it goes to the
@@ -15498,6 +15552,7 @@ impl Host {
                     {
                         post_refit(HWND(shown as *mut std::ffi::c_void));
                     }
+                    apply_frame_latency(&p.swap_chain);
                     crate::hdr::apply_swap_chain(&p.swap_chain, format);
                     tracing::info!(
                         width,
@@ -15681,6 +15736,7 @@ impl Host {
                     crate::xefg::after_present();
                 }
                 if flown != 0 {
+                    crate::frame::present_sent(flown);
                     present_ahead(flown, air, called.elapsed());
                 }
             }
@@ -15777,6 +15833,7 @@ impl Host {
                     .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
                     .cast::<IDXGISwapChain3>()?
             };
+            apply_frame_latency(&swap_chain);
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
@@ -16262,20 +16319,16 @@ impl Host {
         self.card_mapped_buffer_as(pool, size, false)
     }
 
+    /// A buffer the CPU writes and the GPU reads in place (dynamic CBV/root
+    /// and generated vertex data, view tables, compute entry tables): in
+    /// `GPU_UPLOAD` when OPTIONS16 allows it, otherwise ordinary `UPLOAD`.
+    /// This is only for direct reads; copy sources keep `upload_buffer`.
+    pub(crate) fn dynamic_buffer(&self, pool: Pool, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+        self.card_mapped_buffer(pool, size).or_else(|| self.upload_buffer(pool, size))
+    }
+
     pub(crate) fn card_mapped_supported(&self) -> bool {
-        static SUPPORTED: OnceLock<bool> = OnceLock::new();
-        *SUPPORTED.get_or_init(|| {
-            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
-            // SAFETY: a plain query into a struct of its size.
-            let asked = unsafe {
-                self.device.CheckFeatureSupport(
-                    D3D12_FEATURE_D3D12_OPTIONS16,
-                    (&raw mut options).cast(),
-                    size_of_val(&options) as u32,
-                )
-            };
-            asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
-        })
+        crate::gpuupload::supported()
     }
 
     /// [`Host::card_mapped_buffer`], with `uav` one shaders may also write
