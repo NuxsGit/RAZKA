@@ -89,36 +89,51 @@ jobs:
           $global:LASTEXITCODE = 0
           exit 0
 
-      - name: Upgrade zip and serde_json, then verify launcher tests
+      - name: Update zip and serde_json lockfile, then verify launcher tests
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'repair-deps.log'
-          $manifest = Join-Path $env:GITHUB_WORKSPACE 'launcher/src-tauri/Cargo.toml'
-          [IO.File]::WriteAllText($manifest, (([IO.File]::ReadAllText($manifest)) -replace '(?m)^zip = \{ version = "4"', 'zip = { version = "9"'), [Text.UTF8Encoding]::new($false))
-          git diff -- launcher/src-tauri/Cargo.toml
-          Push-Location launcher/src-tauri
           try {
-            cargo update -p zip --precise 9.9.0 2>&1 | Tee-Object -FilePath $log -Append
-            $u1 = $LASTEXITCODE
-            cargo update -p serde_json --precise 1.0.157 2>&1 | Tee-Object -FilePath $log -Append
-            $u2 = $LASTEXITCODE
-            if ($u1 -ne 0 -or $u2 -ne 0) { throw 'cargo update failed' }
-            cargo tree -i zip 2>&1 | Tee-Object -FilePath $log -Append
-            cargo tree -i serde_json 2>&1 | Tee-Object -FilePath $log -Append
-            cargo test --locked 2>&1 | Tee-Object -FilePath $log -Append
-            $testCode = $LASTEXITCODE
-            Write-Host "DEPENDENCY TEST EXIT CODE: $testCode"
-            if ($testCode -ne 0) {
-              git checkout -- Cargo.toml Cargo.lock
-              Write-Host 'Dependency changes reverted: launcher tests failed.'
-              exit 0
+            Push-Location launcher
+            try {
+              pnpm run test 2>&1 | Tee-Object -FilePath $log
+              pnpm run build 2>&1 | Tee-Object -FilePath $log -Append
+              if ($LASTEXITCODE -ne 0) { throw 'launcher frontend build failed' }
+            } finally {
+              Pop-Location
             }
-            git add Cargo.toml Cargo.lock
-            git commit -m 'security: upgrade launcher zip to 9.9.0 and serde_json to 1.0.157'
-            git pull --rebase origin $env:RAZKA_BRANCH
-            git push origin $env:RAZKA_BRANCH
+            Push-Location launcher/src-tauri
+            try {
+              cargo update -p zip 2>&1 | Tee-Object -FilePath $log -Append
+              $u1 = $LASTEXITCODE
+              cargo update -p serde_json 2>&1 | Tee-Object -FilePath $log -Append
+              $u2 = $LASTEXITCODE
+              if ($u1 -ne 0 -or $u2 -ne 0) { throw 'cargo update failed' }
+              cargo tree -i zip 2>&1 | Tee-Object -FilePath $log -Append
+              cargo tree -i serde_json 2>&1 | Tee-Object -FilePath $log -Append
+              cargo test --locked 2>&1 | Tee-Object -FilePath $log -Append
+              $testCode = $LASTEXITCODE
+              Write-Host "DEPENDENCY TEST EXIT CODE: $testCode"
+              if ($testCode -ne 0) {
+                git checkout -- Cargo.lock
+                Write-Host 'Lockfile changes reverted: launcher tests failed.'
+                exit 0
+              }
+              git add Cargo.toml Cargo.lock
+              git diff --cached --quiet
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host 'Lockfile already up to date; nothing to commit.'
+                exit 0
+              }
+              git commit -m 'security: update launcher lockfile for zip 9 and patched serde_json'
+              git pull --rebase origin $env:RAZKA_BRANCH
+              git push origin $env:RAZKA_BRANCH
+            } finally {
+              Pop-Location
+            }
+          } catch {
+            ('HARNESS ERROR: ' + $_.Exception.Message) | Tee-Object -FilePath $log -Append
           } finally {
-            Pop-Location
             $global:LASTEXITCODE = 0
           }
           exit 0
@@ -127,22 +142,26 @@ jobs:
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'repair-clippy.log'
-          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | Tee-Object -FilePath $log
+          cargo clippy --workspace --all-targets --message-format=short -- -D warnings 2>&1 | Tee-Object -FilePath $log
           Write-Host "CLIPPY EXIT CODE: $LASTEXITCODE"
           $global:LASTEXITCODE = 0
           exit 0
 
-      - name: Capture check.ps1 diagnostics (PowerShell 5.1)
-        shell: powershell
+      - name: Capture check.ps1 diagnostics (PowerShell 5.1 child process)
+        if: always()
+        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
           $log = Join-Path $env:RUNNER_TEMP 'repair-check.log'
-          & .\scripts\check.ps1 *> $log
+          # Run the real Windows PowerShell 5.1 engine as a child process: PS 5.1
+          # turns redirected native stderr into terminating NativeCommandErrors,
+          # while pwsh 7 captures both streams faithfully.
+          & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\scripts\check.ps1 *> $log
           Write-Host "CHECK EXIT CODE: $LASTEXITCODE"
           $global:LASTEXITCODE = 0
           exit 0
 
       - name: Verify gitleaks with repository config
+        if: always()
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'repair-gitleaks.log'
@@ -186,7 +205,7 @@ jobs:
               $raw = [IO.File]::ReadAllText($file) -replace '\x1b\[[0-9;?]*[ -/]*[@-~]', ''
               $lines = $raw -split "`r?`n"
               Write-Host ("Log " + $title + ": " + $lines.Count + " lines")
-              $key = $lines | Where-Object { $_ -match '(?i)error|warning:|failed|panic|vulnerab|EXIT CODE' } | Select-Object -First 60
+              $key = $lines | Where-Object { $_ -match '(?i)error|warning:|failed|panic|vulnerab|EXIT CODE' } | Select-Object -First 150
               if ($key) {
                 $sections.Add("``````text`n" + ($key -join "`n") + "`n``````")
               }

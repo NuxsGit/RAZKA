@@ -96,6 +96,9 @@ impl Code {
     pub fn pushstring(self, string: u32) -> Self {
         self.op_u30(0x2C, string)
     }
+    /// AVM2 `not` instruction (opcode 0x96); this builder chains opcodes on
+    /// `Self`, so implementing [`std::ops::Not`] would not be appropriate.
+    #[allow(clippy::should_implement_trait)]
     #[must_use]
     pub fn not(self) -> Self {
         self.op(0x96)
