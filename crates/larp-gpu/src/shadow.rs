@@ -1164,6 +1164,7 @@ fn plan_stale_spans(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_stale_piece_spans(
     start: usize,
     len: usize,
