@@ -18,7 +18,8 @@ $ErrorActionPreference = 'Stop'
 function Test-TrackedTree {
     $root = (& git rev-parse --show-toplevel 2>$null)
     if ($LASTEXITCODE -ne 0 -or -not $root) { throw 'Not inside a git work tree.' }
-    Set-Location -LiteralPath ($root | Select-Object -First 1).ToString().Trim()
+    $repoRoot = [IO.Path]::GetFullPath(($root | Select-Object -First 1).ToString().Trim())
+    Set-Location -LiteralPath $repoRoot
 
     $forbidden = [regex]'(?i)(\.(rpf|xex|xvc|msixvc|xbe|gdf|xcp|pkg|vpk)$|(^|/)game_scarlett_master([^/]*\.exe)?$)'
     $sdkNames = @(
@@ -59,11 +60,11 @@ function Test-TrackedTree {
         if ($sdkNames -contains $leaf.ToLowerInvariant()) {
             [void]$violations.Add("Forbidden proprietary SDK/OS binary: $path"); continue
         }
-        $full = Join-Path (Get-Location).Path ($path -replace '/', [IO.Path]::DirectorySeparatorChar)
+        $full = [IO.Path]::Combine($repoRoot, ($path -replace '/', [IO.Path]::DirectorySeparatorChar))
         if (-not [IO.File]::Exists($full)) {
             [void]$violations.Add("Tracked file missing from checkout: $path"); continue
         }
-        $length = (Get-Item -LiteralPath $full).Length
+        $length = [IO.FileInfo]::new($full).Length
         if ($length -gt $largest) { $largest = $length; $largestPath = $path }
         if ($length -gt $maxBytes -and $allowLarge -notcontains $path) {
             [void]$violations.Add(('Oversize blob ({0:N2} MiB > 15 MiB): {1}' -f ($length / 1MB), $path)); continue

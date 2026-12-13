@@ -1,0 +1,19 @@
+title = "RAZKA gitleaks configuration"
+
+# Keep every upstream rule and default allowlist; only add narrowly-scoped
+# exceptions below. Never disable a rule globally.
+[extend]
+useDefault = true
+
+# The upstream `sourcegraph-access-token` rule matches ANY bare 40-hex string
+# followed by whitespace, which produces false positives on SHA-pinned GitHub
+# Actions (`uses: owner/repo@<40-hex-sha> # vX.Y.Z`). Pinning actions by full
+# commit SHA is a supply-chain security requirement of this repository, so only
+# exempt that exact `uses:` line shape. Real `sgp_...` tokens elsewhere are
+# still detected.
+[[allowlists]]
+description = "SHA-pinned GitHub Actions references in workflow files"
+targetRules = ["sourcegraph-access-token"]
+regexTarget = "line"
+paths = ['''(?i)^\.github/workflows/.*\.ya?ml$''']
+regexes = ['''^\s*-?\s*uses:\s*[\w.-]+/[\w./-]+@[0-9a-fA-F]{40}(\s+#.*)?$''']

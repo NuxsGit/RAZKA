@@ -36,24 +36,4 @@ jobs:
       - name: Install pnpm
         run: npm install --global pnpm@11.21.0
       - name: Check runtime and launcher
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'windows-check.log'
-          $global:LASTEXITCODE = 0
-          $code = 0
-          try {
-            & .\scripts\check.ps1 *>&1 | Tee-Object -FilePath $log
-            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
-          } catch {
-            $_ | Out-String | Tee-Object -FilePath $log -Append
-            $code = 1
-          }
-          $global:LASTEXITCODE = 0
-          exit $code
-      - name: Publish failure diagnostics
-        if: failure()
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'windows-check.log'
-          if (Test-Path -LiteralPath $log) {
-            & .\scripts\ci-report.ps1 -Title 'windows-check' -LogFile $log -Key 'windows-check'
-          }
-          $global:LASTEXITCODE = 0
+        run: .\scripts\check.ps1

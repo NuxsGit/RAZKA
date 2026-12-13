@@ -135,6 +135,8 @@ jobs:
       - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_VERSION: '8.24.3'
           GITLEAKS_ENABLE_SUMMARY: 'true'
 
   # Legal / DMCA guard: RAZKA must never ship original game data, DRM containers
@@ -149,13 +151,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan every tracked file
-        shell: pwsh
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'security-guard.log'
-          & pwsh -NoProfile -File ./scripts/proprietary-guard.ps1 *>&1 | Tee-Object -FilePath $log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            & pwsh -NoProfile -File ./scripts/ci-report.ps1 -Title 'Proprietary files guard' -LogFile $log -Key 'security-guard'
-          }
-          $global:LASTEXITCODE = 0
-          exit $code
+        run: pwsh -NoProfile -File ./scripts/proprietary-guard.ps1
