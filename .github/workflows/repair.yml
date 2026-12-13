@@ -5,6 +5,11 @@
 name: Repair CI bootstrap
 
 on:
+  # Temporary push trigger: workflow_dispatch via API requires the file to exist
+  # on the default branch first, which is not the case during this PR bootstrap.
+  push:
+    branches: [arena/323a591e-razka]
+    paths: ['.github/repair-trigger.txt']
   workflow_dispatch:
     inputs:
       pr_number:
@@ -196,7 +201,7 @@ jobs:
       - name: Publish consolidated repair report to the PR
         if: always()
         env:
-          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_NUMBER: ${{ inputs.pr_number || '3' }}
         run: |
           $ErrorActionPreference = 'Continue'
           $utf8 = [Text.UTF8Encoding]::new($false)
