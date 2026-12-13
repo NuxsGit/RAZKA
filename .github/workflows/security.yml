@@ -24,6 +24,9 @@ jobs:
     name: Audit & licenses (cargo-audit, cargo-deny, pnpm audit)
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      checks: write # rustsec/audit-check publishes its report as a Check Run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,7 +139,7 @@ jobs:
 
   # Legal / DMCA guard: RAZKA must never ship original game data, DRM containers
   # or proprietary GPU SDK binaries (runtimes are fetched by get-runtimes.ps1).
-  # Runs on Linux with PowerShell 7 (preinstalled) using only git + pwsh cmdlets.
+  # Logic lives in scripts/proprietary-guard.ps1 so it can also be run locally.
   proprietary-guard:
     name: Proprietary files & >15 MiB binary guard
     runs-on: ubuntu-latest
@@ -148,60 +151,11 @@ jobs:
       - name: Scan every tracked file
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          # 1) Forbidden proprietary containers / game executables (case-insensitive).
-          $forbidden = '(?i)(\.(rpf|xex|xvc|msixvc|xbe|gdf|xcp|pkg|vpk)$|(^|/)game_scarlett_master([^/]*\.exe)?$)'
-          # 2) Proprietary GPU SDK / OS redistributables that must be downloaded at
-          #    install time, never committed (any extension, exact file names).
-          $sdkNames = @('amd_ags_x64.dll','amdxc64.dll','amdxcffx64.dll','amd_fidelityfx_dx12.dll','amd_fidelityfx_vk.dll','nvngx_dlss.dll','nvngx_dlssg.dll','nvngx_dlssd.dll','sl.interposer.dll','d3d12core.dll','dxcompiler.dll','dxil.dll')
-          # Reviewed allowlists (repo-relative POSIX paths). Keep empty by default.
-          $allowPath = @()  # reviewed non-executable proprietary fixtures, if ever needed
-          $allowLarge = @() # reviewed large assets, e.g. 'docs/capture.webm'
-          $allowBinary = @() # reviewed binary fixtures only
-          $maxBytes = 15MB
-          $violations = [System.Collections.Generic.List[string]]::new()
-          $files = @(& git -c core.quotePath=false ls-files)
-          if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed.' }
-          # Never follow symlinks outside the checkout when reading magic bytes.
-          $symlinks = @{}
-          & git -c core.quotePath=false ls-files -s | ForEach-Object {
-            if ($_ -match '^120000 [0-9a-f]+ \d+\t(.+)$') { $symlinks[$Matches[1]] = $true }
+          $log = Join-Path $env:RUNNER_TEMP 'security-guard.log'
+          & pwsh -NoProfile -File ./scripts/proprietary-guard.ps1 *>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            & pwsh -NoProfile -File ./scripts/ci-report.ps1 -Title 'Proprietary files guard' -LogFile $log -Key 'security-guard'
           }
-          foreach ($path in $files) {
-            if ($allowPath -contains $path -or $symlinks.ContainsKey($path)) { continue }
-            $leaf = [IO.Path]::GetFileName($path)
-            if ($path -match $forbidden) {
-              $violations.Add("Forbidden proprietary path: $path"); continue
-            }
-            if ($sdkNames -contains $leaf.ToLowerInvariant()) {
-              $violations.Add("Forbidden proprietary SDK/OS binary: $path"); continue
-            }
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-              $violations.Add("Missing tracked file in checkout: $path"); continue
-            }
-            $length = (Get-Item -LiteralPath $path).Length
-            if ($length -gt $maxBytes -and $allowLarge -notcontains $path) {
-              $violations.Add(('Oversize blob ({0:N2} MiB > 15 MiB): {1}' -f ($length / 1MB), $path)); continue
-            }
-            if ($allowBinary -contains $path) { continue }
-            # 3) Executable payload detection by magic bytes (catches renamed files):
-            #    MZ (PE .exe/.dll), ELF, Mach-O thin/fat (incl. Java class 0xCAFEBABE).
-            $b = @(Get-Content -LiteralPath $path -AsByteStream -TotalCount 4 -ErrorAction SilentlyContinue)
-            if ($b.Count -lt 2) { continue }
-            $isPe = ($b[0] -eq 0x4D -and $b[1] -eq 0x5A)
-            $isElf = ($b.Count -ge 4 -and $b[0] -eq 0x7F -and $b[1] -eq 0x45 -and $b[2] -eq 0x4C -and $b[3] -eq 0x46)
-            $isMachO = $false
-            if ($b.Count -ge 4) {
-              # Compare uppercase hex strings: no signed/unsigned integer pitfalls.
-              $hex = ($b[0..3] | ForEach-Object { $_.ToString('X2') }) -join ''
-              $isMachO = $hex -in @('FEEDFACE','FEEDFACF','CEFAEDFE','CFFAEDFE','CAFEBABE','BEBAFECA')
-            }
-            if ($isPe -or $isElf -or $isMachO) {
-              $violations.Add("Executable binary payload committed (PE/ELF/Mach-O): $path")
-            }
-          }
-          if ($violations.Count -gt 0) {
-            foreach ($v in $violations) { Write-Host "::error::$v" }
-            throw "Proprietary-file guard failed with $($violations.Count) violation(s)."
-          }
-          Write-Host "OK: $($files.Count) tracked files checked — no proprietary game/SDK files, no blob > 15 MiB, no executable payloads."
+          $global:LASTEXITCODE = 0
+          exit $code

@@ -1,0 +1,216 @@
+# TEMPORARY maintenance workflow used to bootstrap the new CI gates on the
+# inherited VODKA tree (apply rustfmt, regenerate Cargo.lock for RustSec fixes,
+# and collect full Windows diagnostics). Manual dispatch only; removed once the
+# CI / Security / Windows checks pipelines are green.
+name: Repair CI bootstrap
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to receive the diagnostic comment
+        required: true
+        default: '3'
+        type: string
+
+permissions:
+  contents: write # commit & push rustfmt + lockfile fixes back to THIS branch
+  pull-requests: write # upsert one diagnostic comment on the PR
+
+concurrency:
+  group: repair-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: '-C target-cpu=x86-64-v3'
+  COREPACK_ENABLE_AUTO_PIN: '0'
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  repair:
+    name: Format, fix RustSec deps & diagnose on Windows
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout this branch (push enabled)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure git & scratch logs
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if (git status --porcelain) { throw 'Checkout is not clean.' }
+          $summary = Join-Path $env:RUNNER_TEMP 'repair-summary.log'
+          [IO.File]::WriteAllText($summary, "Repair bootstrap on $($env:GITHUB_REF) @ $($env:GITHUB_SHA)`n", [Text.UTF8Encoding]::new($false))
+          Write-Host "Branch: $($env:GITHUB_REF)"
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ./ -> target
+            ./launcher/src-tauri -> target/launcher
+          shared-key: windows-x86-64-v3
+
+      - name: Configure MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Install pnpm 11 & Node.js 24
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: launcher/pnpm-lock.yaml
+
+      - name: Locate dxc.exe in the Windows SDK
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $dxc = Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '^\d+\.\d+(\.\d+){0,2}$' |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $dxc) { throw 'dxc.exe not found in the Windows SDK.' }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "DXC=$dxc`n", [Text.UTF8Encoding]::new($false))
+
+      - name: Apply cargo fmt --all and push formatting commit
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          $summary = Join-Path $env:RUNNER_TEMP 'repair-summary.log'
+          $log = Join-Path $env:RUNNER_TEMP 'repair-fmt.log'
+          & cargo fmt --all *>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) {
+            New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'repair-fmt.failed') -Force | Out-Null
+            [IO.File]::AppendAllText($summary, "[FMT] cargo fmt --all itself FAILED (exit $LASTEXITCODE).`n", $utf8)
+            exit 0
+          }
+          $changed = @(git diff --name-only)
+          if ($changed.Count -eq 0) {
+            [IO.File]::AppendAllText($summary, "[FMT] Tree was already rustfmt-clean (unexpected: investigate the CI fmt gate).`n", $utf8)
+            exit 0
+          }
+          $nonRust = @($changed | Where-Object { $_ -notlike '*.rs' })
+          git diff --stat | Select-Object -Last 5 | Out-File -FilePath $log -Append -Encoding utf8
+          [IO.File]::AppendAllText($summary, "[FMT] rustfmt reformatted $($changed.Count) file(s). Non-Rust files touched: $($nonRust.Count).`n", $utf8)
+          if ($nonRust.Count -gt 0) {
+            New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'repair-fmt.failed') -Force | Out-Null
+            [IO.File]::AppendAllText($summary, "[FMT] Refusing to commit non-.rs changes: $($nonRust -join ', ')`n", $utf8)
+            git checkout -- . | Out-Null
+            exit 0
+          }
+          git add -u
+          git commit -m 'style: apply cargo fmt --all with rustfmt 1.98.1' | Out-Null
+          git pull --rebase origin $env:GITHUB_REF_NAME | Out-Null
+          & git push origin "HEAD:$($env:GITHUB_REF_NAME)" *>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -eq 0) {
+            [IO.File]::AppendAllText($summary, "[FMT] Pushed formatting commit to $($env:GITHUB_REF_NAME).`n", $utf8)
+          } else {
+            New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'repair-fmt.failed') -Force | Out-Null
+            [IO.File]::AppendAllText($summary, "[FMT] GIT PUSH FAILED (check Settings > Actions > Workflow permissions = Read and write).`n", $utf8)
+          }
+          $global:LASTEXITCODE = 0
+
+      - name: Bump zip to 9.x & serde_json, regenerate lockfile, test launcher
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          $summary = Join-Path $env:RUNNER_TEMP 'repair-summary.log'
+          $log = Join-Path $env:RUNNER_TEMP 'repair-deps.log'
+          $manifest = (Resolve-Path 'launcher/src-tauri/Cargo.toml').Path
+          $toml = [IO.File]::ReadAllText($manifest)
+          $updated = [regex]::Replace($toml, '(?m)^zip\s*=\s*\{\s*version\s*=\s*"4"', 'zip = { version = "9"')
+          if ($updated -ne $toml) {
+            [IO.File]::WriteAllText($manifest, $updated, $utf8)
+            [IO.File]::AppendAllText($summary, "[DEPS] launcher Cargo.toml: zip 4 -> 9.`n", $utf8)
+          } else {
+            [IO.File]::AppendAllText($summary, "[DEPS] zip requirement left unchanged (already migrated?).`n", $utf8)
+          }
+          Push-Location 'launcher/src-tauri'
+          & cargo update -p zip *>&1 | Tee-Object -FilePath $log
+          & cargo update -p serde_json *>&1 | Tee-Object -FilePath $log -Append
+          & cargo tree -i zip *>&1 | Tee-Object -FilePath $log -Append
+          & cargo tree -i serde_json *>&1 | Select-Object -First 3 | Tee-Object -FilePath $log -Append
+          $global:LASTEXITCODE = 0
+          [IO.File]::AppendAllText($summary, "[DEPS] Running launcher tests (cargo test --locked) to validate zip 9 + new lockfile...`n", $utf8)
+          & cargo test --locked *>&1 | Tee-Object -FilePath $log -Append
+          $testCode = $LASTEXITCODE
+          Pop-Location
+          if ($testCode -eq 0) {
+            $changed = @(git status --porcelain)
+            if ($changed.Count -gt 0) {
+              git add launcher/src-tauri/Cargo.toml launcher/src-tauri/Cargo.lock
+              git commit -m 'fix(security): bump launcher zip to 9.x and serde_json (RUSTSEC-2026-0367/0368/0369/0429/0545/0548, RUSTSEC-2026-0649/0650/0659)' | Out-Null
+              git pull --rebase origin $env:GITHUB_REF_NAME | Out-Null
+              & git push origin "HEAD:$($env:GITHUB_REF_NAME)" *>&1 | Tee-Object -FilePath $log -Append
+              if ($LASTEXITCODE -eq 0) {
+                [IO.File]::AppendAllText($summary, "[DEPS] Launcher tests PASSED on zip 9 + updated serde_json; dependency commit pushed.`n", $utf8)
+              } else {
+                New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'repair-deps.failed') -Force | Out-Null
+                [IO.File]::AppendAllText($summary, "[DEPS] Tests passed but GIT PUSH FAILED (token lacks contents:write).`n", $utf8)
+              }
+            } else {
+              [IO.File]::AppendAllText($summary, "[DEPS] Launcher tests PASSED; lockfile already up to date, nothing to commit.`n", $utf8)
+            }
+          } else {
+            New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'repair-deps.failed') -Force | Out-Null
+            [IO.File]::AppendAllText($summary, "[DEPS] cargo test --locked FAILED with exit $testCode after zip 9 bump (see compiler errors below). Not committing.`n", $utf8)
+            git checkout -- launcher/src-tauri/Cargo.toml launcher/src-tauri/Cargo.lock | Out-Null
+          }
+          $global:LASTEXITCODE = 0
+
+      - name: Diagnose runtime clippy (-D warnings)
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          $summary = Join-Path $env:RUNNER_TEMP 'repair-summary.log'
+          $log = Join-Path $env:RUNNER_TEMP 'repair-clippy.log'
+          $global:LASTEXITCODE = 0
+          & cargo clippy --workspace --all-targets -- -D warnings *>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          $warnCount = @(Select-String -LiteralPath $log -Pattern '^(error|warning)(\[|:)' ).Count
+          [IO.File]::AppendAllText($summary, "[CLIPPY] exit=$code, diagnostic lines=$warnCount.`n", $utf8)
+          if ($code -ne 0) { New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP 'repair-clippy.failed') -Force | Out-Null }
+          $global:LASTEXITCODE = 0
+
+      - name: Publish consolidated repair report to the PR
+        if: always()
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $utf8 = [Text.UTF8Encoding]::new($false)
+          $all = Join-Path $env:RUNNER_TEMP 'repair-all.log'
+          $summary = Join-Path $env:RUNNER_TEMP 'repair-summary.log'
+          $head = if (Test-Path $summary) { [IO.File]::ReadAllText($summary) } else { 'no summary' }
+          [IO.File]::WriteAllText($all, "===== REPAIR SUMMARY =====`n$head`n", $utf8)
+          foreach ($name in @('repair-fmt.log', 'repair-deps.log', 'repair-clippy.log')) {
+            $f = Join-Path $env:RUNNER_TEMP $name
+            if (Test-Path $f) {
+              [IO.File]::AppendAllText($all, "`n===== $name =====`n" + [IO.File]::ReadAllText($f) + "`n", $utf8)
+            }
+          }
+          $failed = @(Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Filter 'repair-*.failed' -ErrorAction SilentlyContinue).Count -gt 0
+          Write-Host $head
+          & .\scripts\ci-report.ps1 -Title 'Repair bootstrap (fmt + RustSec deps + clippy)' -LogFile $all -Key 'repair' -PrNumber $env:PR_NUMBER -Success:(-not $failed)
+          $global:LASTEXITCODE = 0

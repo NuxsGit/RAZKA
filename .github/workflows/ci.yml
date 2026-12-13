@@ -87,10 +87,34 @@ jobs:
           cache-dependency-path: launcher/pnpm-lock.yaml
 
       - name: cargo fmt
-        run: cargo fmt --all -- --check
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $log = Join-Path $env:RUNNER_TEMP 'ci-fmt.log'
+          $global:LASTEXITCODE = 0
+          # Capture to a file: a dirty tree can produce >100k diff lines, which
+          # makes the raw step log unreadable. Print only a concise summary.
+          & cargo fmt --all -- --check *> $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $diffs = @(Select-String -LiteralPath $log -Pattern '^Diff in ' | ForEach-Object { $_.Line })
+            $files = @($diffs | ForEach-Object { ($_ -replace '^Diff in ([^:]+):.*$', '$1') } | Sort-Object -Unique)
+            Write-Host "cargo fmt --check FAILED: $($diffs.Count) diff hunk(s) across $($files.Count) file(s). Run 'cargo fmt --all'."
+            $files | Select-Object -First 40 | ForEach-Object { Write-Host "  needs format: $_" }
+          } else {
+            Write-Host 'cargo fmt: clean.'
+          }
+          $global:LASTEXITCODE = 0
+          exit $code
 
       - name: cargo clippy (deny warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $log = Join-Path $env:RUNNER_TEMP 'ci-clippy.log'
+          $global:LASTEXITCODE = 0
+          & cargo clippy --workspace --all-targets -- -D warnings *>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          $global:LASTEXITCODE = 0
+          exit $code
 
       - name: Offline packaging & issue-log tests
         run: |
@@ -98,4 +122,27 @@ jobs:
           node --test scripts/tests/issue-logs.test.mjs
 
       - name: Runtime, HLSL shader packaging & Tauri launcher checks
-        run: .\scripts\check.ps1
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ci-check.log'
+          $global:LASTEXITCODE = 0
+          $code = 0
+          try {
+            & .\scripts\check.ps1 *>&1 | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
+          } catch {
+            $_ | Out-String | Tee-Object -FilePath $log -Append
+            $code = 1
+          }
+          $global:LASTEXITCODE = 0
+          exit $code
+
+      # Turn any captured failure log into PR-visible error annotations + a job
+      # summary, so failures are diagnosable without opening raw runner logs.
+      - name: Publish failure diagnostics
+        if: failure()
+        run: |
+          Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Filter 'ci-*.log' -ErrorAction SilentlyContinue | ForEach-Object {
+            $key = [IO.Path]::GetFileNameWithoutExtension($_.Name)
+            & .\scripts\ci-report.ps1 -Title $key -LogFile $_.FullName -Key $key
+          }
+          $global:LASTEXITCODE = 0
