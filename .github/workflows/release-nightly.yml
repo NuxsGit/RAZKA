@@ -200,9 +200,14 @@ jobs:
             ${{ steps.pkg.outputs.zip }}
             ${{ steps.pkg.outputs.sums }}
 
+      # pwsh (not Windows PowerShell 5.1) so UTF-8-without-BOM scripts are not
+      # re-read as Windows-1252: that turned the title '·' into mojibake 'Â·'
+      # (and can turn em-dashes into a 0x94 smart-quote delimiter). See
+      # release-stable.yml notes step for the full explanation.
       - name: Compose nightly notes (commits since last nightly, SHA-256, GPLv3 §6 source)
         id: notes
         if: steps.changes.outputs.skip == 'false'
+        shell: pwsh
         env:
           REPO: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
