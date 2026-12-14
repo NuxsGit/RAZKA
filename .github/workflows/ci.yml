@@ -79,12 +79,21 @@ jobs:
           version: 11.29.1
           run_install: false
 
-      - name: Install Node.js 24 (pnpm cache)
+      - name: Install Node.js 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: pnpm
-          cache-dependency-path: launcher/pnpm-lock.yaml
+
+      # launcher/pnpm-workspace.yaml sets `storeDir: .pnpm-store`. setup-node
+      # resolves `pnpm store path` at the repository root and would cache (and
+      # fail to save) the unused global store instead: cache the real store.
+      - name: Cache pnpm store (launcher/.pnpm-store)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: launcher/.pnpm-store
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: cargo fmt
         run: cargo fmt --all -- --check
