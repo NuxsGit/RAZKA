@@ -96,6 +96,9 @@ impl Code {
     pub fn pushstring(self, string: u32) -> Self {
         self.op_u30(0x2C, string)
     }
+    /// AVM2 `not` instruction (opcode 0x96); this builder chains opcodes on
+    /// `Self`, so implementing [`std::ops::Not`] would not be appropriate.
+    #[allow(clippy::should_implement_trait)]
     #[must_use]
     pub fn not(self) -> Self {
         self.op(0x96)
@@ -363,7 +366,10 @@ impl Abc {
             abc.push(0x01);
             abc.push(0);
             put_u30(&mut abc, class.constructor);
-            put_u30(&mut abc, u32::try_from(class.slots.len() + class.methods.len()).ok()?);
+            put_u30(
+                &mut abc,
+                u32::try_from(class.slots.len() + class.methods.len()).ok()?,
+            );
             for &slot in &class.slots {
                 // A slot of no type and no value, numbered by the VM.
                 put_u30(&mut abc, slot);
@@ -389,7 +395,11 @@ impl Abc {
             put_u30(&mut abc, u32::try_from(index).ok()?);
         }
         put_u30(&mut abc, u32::try_from(self.methods.len()).ok()?);
-        let scope_of_script = |method: usize| scripts.iter().find(|&&(script, _)| script as usize == method);
+        let scope_of_script = |method: usize| {
+            scripts
+                .iter()
+                .find(|&&(script, _)| script as usize == method)
+        };
         for (index, method) in self.methods.iter().enumerate() {
             put_u30(&mut abc, u32::try_from(index).ok()?);
             put_u30(&mut abc, method.max_stack);
@@ -446,7 +456,12 @@ impl Abc {
             parameters: 0,
             max_stack: 1,
             locals: 1,
-            code: Code::new().getlocal(0).pushscope().getlocal(0).constructsuper(0).returnvoid(),
+            code: Code::new()
+                .getlocal(0)
+                .pushscope()
+                .getlocal(0)
+                .constructsuper(0)
+                .returnvoid(),
         };
         self.class(name, &ancestry, constructor, &[], Vec::new())?;
         Some(name)
@@ -469,7 +484,8 @@ mod tests {
     #[test]
     fn a_sprite_asset_class_is_compiled_as_the_titles_own_are() {
         let mut abc = Abc::new();
-        abc.sprite_asset(b"platform_keys.input_icons.Main_Button_33").unwrap();
+        abc.sprite_asset(b"platform_keys.input_icons.Main_Button_33")
+            .unwrap();
         let body = abc.do_abc().unwrap();
         // Lazily initialised, unnamed, then version 46.16.
         assert_eq!(&body[..9], &[1, 0, 0, 0, 0, 16, 0, 46, 0]);
@@ -481,7 +497,7 @@ mod tests {
         // The script: depth 1 to 9, the seven ancestors pushed and popped.
         let script = at(&[2, 1, 1, 9]).unwrap();
         let code = &body[script + 5..];
-        assert_eq!(code.iter().filter(|&&op| op == 0x30).count() >= 8, true);
+        assert!(code.iter().filter(|&&op| op == 0x30).count() >= 8);
         assert!(at(&[0x1D; 7]).is_some());
     }
 

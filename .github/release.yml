@@ -1,0 +1,50 @@
+# Categorized release notes, consumed by GitHub's "Generate release notes" API
+# (called explicitly by .github/workflows/release-stable.yml).
+# Create these labels once (see the CI/CD setup notes) so PRs are auto-sorted.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+      - duplicate
+      - invalid
+      - wontfix
+    authors: []
+  categories:
+    - title: ⚡ Performance & RDNA 4
+      labels:
+        - performance
+        - perf
+        - rdna4
+        - amd
+        - memory
+    - title: 🎮 FidelityFX, FG & Ray Tracing
+      labels:
+        - fidelityfx
+        - fsr
+        - frame-generation
+        - ray-tracing
+        - shaders
+        - graphics
+    - title: 🖥️ Launcher & UI
+      labels:
+        - launcher
+        - ui
+        - ux
+        - i18n
+        - migration
+        - enhancement
+    - title: 🐛 Bug Fixes
+      labels:
+        - bug
+        - fix
+        - regression
+        - crash
+    - title: 🔒 Security & Dependencies
+      labels:
+        - security
+        - dependencies
+        - ci
+        - supply-chain
+    - title: 🧰 Other Changes
+      labels:
+        - '*'

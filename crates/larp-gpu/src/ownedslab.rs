@@ -165,8 +165,14 @@ static SHARED_COUNTS: Counts = Counts {
     live: AtomicU64::new(0),
     kept: AtomicU64::new(0),
 };
-static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs { counts: &COUNTS, now: None });
-static SHARED: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs { counts: &SHARED_COUNTS, now: None });
+static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs {
+    counts: &COUNTS,
+    now: None,
+});
+static SHARED: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs {
+    counts: &SHARED_COUNTS,
+    now: None,
+});
 
 /// Whether owned-copy slab placement is enabled (`LARP_COPY_SLAB`, default on).
 fn enabled() -> bool {
@@ -179,19 +185,31 @@ pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
     if !enabled() {
         return None;
     }
-    SLABS.lock().unwrap_or_else(|e| e.into_inner()).place(size, || make(false))
+    SLABS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .place(size, || make(false))
 }
 
 /// Adapted from larpcity/larp#5400. Retain the heap on the resource
 /// itself before publishing it, including when it is a staging buffer
 /// whose lifetime can extend past the shadow's.
-pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Placed)> {
+pub(crate) fn shadow_buffer(
+    size: u64,
+    shared: bool,
+) -> Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, Placed)> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if size == 0 || size > LARGEST || !crate::perf_flags::env_bool(&ON, "LARP_SHADOW_SLABS", "pool small shadow buffers") {
+    if size == 0
+        || size > LARGEST
+        || !crate::perf_flags::env_bool(&ON, "LARP_SHADOW_SLABS", "pool small shadow buffers")
+    {
         return None;
     }
     let (heap, offset, placed) = if shared {
-        SHARED.lock().unwrap_or_else(|e| e.into_inner()).place(size, || make(true))?
+        SHARED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .place(size, || make(true))?
     } else {
         place(size)?
     };
@@ -199,7 +217,11 @@ pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::
     if !crate::poolheap::hold(&buffer, &heap) {
         return None;
     }
-    crate::host::note_buffer(if shared { "shared" } else { "unordered access" }, &buffer, size);
+    crate::host::note_buffer(
+        if shared { "shared" } else { "unordered access" },
+        &buffer,
+        size,
+    );
     Some((buffer, placed))
 }
 
@@ -215,7 +237,10 @@ fn properties(shared: bool) -> D3D12_HEAP_PROPERTIES {
             ..Default::default()
         }
     } else {
-        D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
+        D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        }
     }
 }
 
@@ -239,7 +264,13 @@ fn make(shared: bool) -> Option<ID3D12Heap> {
         return None;
     };
     crate::hostmem::heap(crate::hostmem::Pool::Copies, &heap);
-    crate::host::name(&heap, || if shared { "shared buffer copies".to_owned() } else { "GPU buffer copies".to_owned() });
+    crate::host::name(&heap, || {
+        if shared {
+            "shared buffer copies".to_owned()
+        } else {
+            "GPU buffer copies".to_owned()
+        }
+    });
     tracing::debug!(
         shared,
         live_mb = counts.live.load(Relaxed) >> 20,

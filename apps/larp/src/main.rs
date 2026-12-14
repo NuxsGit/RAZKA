@@ -267,7 +267,10 @@ fn main() -> Result<()> {
         } => {
             // `LARP_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
-            if let Some(n) = std::env::var("LARP_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("LARP_VIEW_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
                 larp_hle::translate_as_host(n);
             }
             if pipelines {
@@ -284,7 +287,11 @@ fn main() -> Result<()> {
             use translate::PrepareMode;
             // Include the faulting module in the launcher's current-run diagnostics.
             larp_loader::report_unhandled_crashes();
-            let mode = prepare_mode.unwrap_or(if pipelines { PrepareMode::Full } else { PrepareMode::Fast });
+            let mode = prepare_mode.unwrap_or(if pipelines {
+                PrepareMode::Full
+            } else {
+                PrepareMode::Fast
+            });
             translate::prepare_shaders(paths, mode, jobs)
         }
         Command::Run {
@@ -302,7 +309,16 @@ fn main() -> Result<()> {
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();
             }
-            run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
+            run::run(
+                &exe,
+                unimplemented,
+                strict,
+                execute,
+                console,
+                stream_budget,
+                card_budget,
+                &title_args,
+            )
         }
         Command::Config => show_config(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
@@ -333,7 +349,10 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
         return Ok(paths);
     }
     let game = larp_core::Config::load()?.game_dir;
-    anyhow::ensure!(game.is_some(), "no paths given and LARP_GAME_DIR is not set");
+    anyhow::ensure!(
+        game.is_some(),
+        "no paths given and LARP_GAME_DIR is not set"
+    );
     Ok(game.into_iter().collect())
 }
 
@@ -345,9 +364,12 @@ mod tests {
     #[test]
     fn nvprofile_answers_to_nv_profile_too() {
         for name in ["nvprofile", "nv-profile"] {
-            let cli = Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let cli =
+                Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(matches!(cli.command, Command::Nvprofile), "{name}");
-            let help = Cli::try_parse_from(["vodka", name, "--help"]).err().expect("subcommand help");
+            let help = Cli::try_parse_from(["vodka", name, "--help"])
+                .err()
+                .expect("subcommand help");
             assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
         }
         assert!(Cli::try_parse_from(["vodka", "nv_profile"]).is_err());
@@ -355,10 +377,15 @@ mod tests {
 
     #[test]
     fn nvprofile_alias_is_visible_in_help() {
-        let help = Cli::try_parse_from(["vodka", "--help"]).err().expect("top-level help");
+        let help = Cli::try_parse_from(["vodka", "--help"])
+            .err()
+            .expect("top-level help");
         assert_eq!(help.kind(), ErrorKind::DisplayHelp);
         let text = help.to_string();
-        assert!(text.split_whitespace().any(|word| word == "nvprofile"), "{text}");
+        assert!(
+            text.split_whitespace().any(|word| word == "nvprofile"),
+            "{text}"
+        );
         assert!(text.contains("nv-profile"), "{text}");
     }
 }

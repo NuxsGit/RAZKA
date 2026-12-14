@@ -148,8 +148,10 @@ fn check_read(path: &std::path::Path, result: std::io::Result<()>) -> Result<()>
     if let Err(error) = result
         && error.kind() == std::io::ErrorKind::OutOfMemory
     {
-        return Err(anyhow::Error::new(error)
-            .context(format!("out of memory scanning shaders in {}", path.display())));
+        return Err(anyhow::Error::new(error).context(format!(
+            "out of memory scanning shaders in {}",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -377,7 +379,10 @@ mod tests {
         check_read(path, Err(Error::from(ErrorKind::PermissionDenied))).unwrap();
         let err = check_read(path, Err(Error::from(ErrorKind::OutOfMemory))).unwrap_err();
         assert!(err.to_string().contains("large.rpf"));
-        assert_eq!(err.downcast_ref::<Error>().unwrap().kind(), ErrorKind::OutOfMemory);
+        assert_eq!(
+            err.downcast_ref::<Error>().unwrap().kind(),
+            ErrorKind::OutOfMemory
+        );
     }
 
     #[test]

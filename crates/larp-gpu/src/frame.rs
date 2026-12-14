@@ -11,8 +11,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::object::{HRESULT, S_FALSE, S_OK, This};
@@ -93,7 +93,11 @@ pub fn apply_live_fps(fps: Option<u32>) {
     LIVE_OVERRIDE_US.store(us, Ordering::Relaxed);
     LIVE_OVERRIDE_UNTIL.store(until, Ordering::Release);
     let interval = Duration::from_micros(us);
-    tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
+    tracing::info!(
+        fps,
+        ?interval,
+        "frame interval: applied live frame_rate setting"
+    );
     set_clock_interval(interval);
 }
 
@@ -113,7 +117,9 @@ fn set_clock_interval(interval: Duration) {
 
 fn effective_interval_us(asked_us: u32) -> Duration {
     let override_us = LIVE_OVERRIDE_US.load(Ordering::Relaxed);
-    if override_us != 0 && FRAME.load(Ordering::Relaxed) <= LIVE_OVERRIDE_UNTIL.load(Ordering::Acquire) {
+    if override_us != 0
+        && FRAME.load(Ordering::Relaxed) <= LIVE_OVERRIDE_UNTIL.load(Ordering::Acquire)
+    {
         return Duration::from_micros(override_us);
     }
     if override_us != 0 {
@@ -140,7 +146,11 @@ pub(crate) extern "system" fn set_interval(
     _flags: u32,
 ) -> HRESULT {
     let interval = effective_interval_us(length);
-    tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
+    tracing::info!(
+        ?interval,
+        asked_us = length,
+        "frame interval: asked by the title"
+    );
     set_clock_interval(interval);
     S_OK
 }
@@ -188,12 +198,21 @@ impl FrameAhead {
         if said.eq_ignore_ascii_case("off") {
             return Some(Self::Count(0));
         }
-        said.parse::<u32>().ok().filter(|&n| n <= 4).map(Self::Count)
+        said.parse::<u32>()
+            .ok()
+            .filter(|&n| n <= 4)
+            .map(Self::Count)
     }
 
     const fn resolve(self, rdna4: bool) -> u32 {
         match self {
-            Self::Auto => if rdna4 { 2 } else { 0 },
+            Self::Auto => {
+                if rdna4 {
+                    2
+                } else {
+                    0
+                }
+            }
             Self::Count(n) => n,
         }
     }
@@ -205,7 +224,10 @@ fn configured_frames_ahead() -> u32 {
         let raw = std::env::var_os("LARP_FRAMES_AHEAD");
         FrameAhead::parse(raw.as_deref()).unwrap_or_else(|| {
             if raw.is_some() {
-                tracing::warn!(?raw, "LARP_FRAMES_AHEAD: expected auto, on, off, or 0..=4; using auto");
+                tracing::warn!(
+                    ?raw,
+                    "LARP_FRAMES_AHEAD: expected auto, on, off, or 0..=4; using auto"
+                );
             }
             FrameAhead::Auto
         })
@@ -256,7 +278,11 @@ impl Pipeline {
             .recent
             .iter()
             .find(|&&(sequence, _)| sequence == target)
-            .or_else(|| self.recent.front().filter(|&&(sequence, _)| sequence > target))
+            .or_else(|| {
+                self.recent
+                    .front()
+                    .filter(|&&(sequence, _)| sequence > target)
+            })
             .map(|&(_, tag)| tag)?;
         (tag > finished).then_some(tag)
     }
@@ -272,7 +298,10 @@ pub(crate) fn present_sent(flown: u64) {
     if flown == 0 || frames_ahead() == 0 {
         return;
     }
-    PIPELINE.lock().unwrap_or_else(|e| e.into_inner()).note(flown);
+    PIPELINE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .note(flown);
 }
 
 /// At an origin event that begins a frame, wait for the oldest allowed
@@ -350,9 +379,7 @@ pub(crate) extern "system" fn wait(
     // tick that passed: sleeping on to the next one cost 17 ms of every
     // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
     // time-out shorter than a tick) answer as before.
-    if limit >= wait
-        && tick > last(kind).load(Ordering::Relaxed) + 1
-    {
+    if limit >= wait && tick > last(kind).load(Ordering::Relaxed) + 1 {
         tick -= 1;
         wait = Duration::ZERO;
     }
@@ -467,7 +494,10 @@ mod tests {
 
     #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
-        assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(
+            sleep_spin_split(Duration::ZERO),
+            (Duration::ZERO, Duration::ZERO)
+        );
         assert_eq!(
             sleep_spin_split(Duration::from_micros(500)),
             (Duration::ZERO, Duration::from_micros(500))
@@ -482,7 +512,10 @@ mod tests {
         );
         assert_eq!(
             sleep_spin_split(SIXTIETH),
-            (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
+            (
+                Duration::from_micros(16_667 - 1500),
+                Duration::from_micros(1500)
+            )
         );
 
         let t0 = Instant::now();

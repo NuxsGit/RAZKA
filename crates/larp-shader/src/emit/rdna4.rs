@@ -171,6 +171,7 @@ pub fn probe(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Fea
 
     let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
     let mut o4 = D3D12_FEATURE_DATA_D3D12_OPTIONS4::default();
+    let mut o9 = D3D12_FEATURE_DATA_D3D12_OPTIONS9::default();
     let mut o11 = D3D12_FEATURE_DATA_D3D12_OPTIONS11::default();
     // SAFETY: each query receives a writable structure of its exact type.
     unsafe {
@@ -185,6 +186,11 @@ pub fn probe(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Fea
             size_of_val(&o4) as u32,
         );
         let _ = device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS9,
+            (&raw mut o9).cast(),
+            size_of_val(&o9) as u32,
+        );
+        let _ = device.CheckFeatureSupport(
             D3D12_FEATURE_D3D12_OPTIONS11,
             (&raw mut o11).cast(),
             size_of_val(&o11) as u32,
@@ -196,8 +202,10 @@ pub fn probe(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Fea
         wave_ops: o1.WaveOps.as_bool(),
         native_fp16: o4.Native16BitShaderOpsSupported.as_bool(),
         int64: o1.Int64ShaderOps.as_bool(),
-        atomic64_typed: o11.AtomicInt64OnTypedResourceSupported.as_bool(),
-        atomic64_shared: o11.AtomicInt64OnGroupSharedSupported.as_bool(),
+        // Typed-resource and groupshared 64-bit atomics are reported by
+        // D3D12_OPTIONS9; OPTIONS11 only covers descriptor-heap resources.
+        atomic64_typed: o9.AtomicInt64OnTypedResourceSupported.as_bool(),
+        atomic64_shared: o9.AtomicInt64OnGroupSharedSupported.as_bool(),
         atomic64_heap: o11.AtomicInt64OnDescriptorHeapResourceSupported.as_bool(),
     }
 }

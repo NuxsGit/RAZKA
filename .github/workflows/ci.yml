@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Distributable target for RAZKA (AMD Radeon / RDNA 4): AVX2 baseline.
+  RUSTFLAGS: '-C target-cpu=x86-64-v3'
+  # Never let Corepack/pnpm rewrite launcher/package.json during CI.
+  COREPACK_ENABLE_AUTO_PIN: '0'
+
+jobs:
+  check:
+    name: Windows x64 — fmt, clippy, runtime & Tauri launcher
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Uses rust-toolchain.toml: channel 1.98.1, x86_64-pc-windows-msvc, rustfmt + clippy.
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo (runtime + Tauri launcher)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ./ -> target
+            ./launcher/src-tauri -> target/launcher
+          shared-key: windows-x86-64-v3
+
+      - name: Configure MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Locate dxc.exe in the Windows SDK
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $dxc = Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '^\d+\.\d+(\.\d+){0,2}$' |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $dxc) {
+            $cmd = Get-Command dxc.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cmd) { $dxc = $cmd.Source }
+          }
+          if (-not $dxc) { throw 'dxc.exe not found: install the Windows 10/11 SDK or set DXC.' }
+          & $dxc -help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "dxc.exe failed to start at '$dxc'." }
+          # UTF-8 without BOM: Windows PowerShell 5.1 `Out-File -Encoding utf8` writes a BOM.
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "DXC=$dxc`n", [Text.UTF8Encoding]::new($false))
+          Write-Host "Using DXC=$dxc"
+
+      - name: Install pnpm 11
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+          run_install: false
+
+      - name: Install Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # launcher/pnpm-workspace.yaml sets `storeDir: .pnpm-store`. setup-node
+      # resolves `pnpm store path` at the repository root and would cache (and
+      # fail to save) the unused global store instead: cache the real store.
+      - name: Cache pnpm store (launcher/.pnpm-store)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: launcher/.pnpm-store
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: cargo clippy (deny warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Offline packaging & issue-log tests
+        run: |
+          .\scripts\tests\build-release.ps1
+          node --test scripts/tests/issue-logs.test.mjs
+
+      - name: Runtime, HLSL shader packaging & Tauri launcher checks
+        run: .\scripts\check.ps1

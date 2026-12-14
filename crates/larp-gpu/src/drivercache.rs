@@ -232,7 +232,11 @@ fn scan_region(at: usize) -> Option<(usize, bool)> {
     }
     if m.Type == MEM_MAPPED && alloc == base && base == at {
         let len = view_len(base);
-        return if len == 0 { Some((next, false)) } else { Some((base.checked_add(len)?, true)) };
+        return if len == 0 {
+            Some((next, false))
+        } else {
+            Some((base.checked_add(len)?, true))
+        };
     }
     Some((skip_allocation(alloc, next), false))
 }
@@ -248,10 +252,15 @@ fn find() -> Vec<CacheView> {
             break;
         }
         let len = end - at;
-        if file && len >= MIN_CACHE_REGION
+        if file
+            && len >= MIN_CACHE_REGION
             && let Some(path) = mapped_path(at).filter(|p| is_driver_cache(p))
         {
-            views.push(CacheView { base: at, len, path });
+            views.push(CacheView {
+                base: at,
+                len,
+                path,
+            });
         }
         at = end;
         steps = steps.wrapping_add(1);
@@ -427,7 +436,12 @@ mod tests {
         // holds a reference to the mapping after the handle is closed.
         let mapped = unsafe {
             let handle = CreateFileMappingW(
-                file.as_raw_handle(), std::ptr::null(), PAGE_READONLY, 0, 0, std::ptr::null(),
+                file.as_raw_handle(),
+                std::ptr::null(),
+                PAGE_READONLY,
+                0,
+                0,
+                std::ptr::null(),
             );
             assert!(!handle.is_null());
             let mapped = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, len);
@@ -436,7 +450,11 @@ mod tests {
         };
         let base = mapped.Value as usize;
         assert_ne!(base, 0);
-        let view = CacheView { base, len, path: String::new() };
+        let view = CacheView {
+            base,
+            len,
+            path: String::new(),
+        };
         let at = base + PAGE;
         let last = base + len - 1;
         let info = allocation_info(at);
@@ -451,10 +469,14 @@ mod tests {
         let supported = unsafe {
             let module = GetModuleHandleA(c"api-ms-win-core-memory-l1-1-4.dll".as_ptr().cast());
             !module.is_null()
-                && GetProcAddress(module, c"QueryVirtualMemoryInformation".as_ptr().cast()).is_some()
+                && GetProcAddress(module, c"QueryVirtualMemoryInformation".as_ptr().cast())
+                    .is_some()
         };
         if supported && !crate::host::on_wine() {
-            assert!(info.is_some(), "native query rejected the test file mapping");
+            assert!(
+                info.is_some(),
+                "native query rejected the test file mapping"
+            );
         }
         if let Some(info) = info {
             assert!(covers_piece(&view, at, last, &info));

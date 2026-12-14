@@ -487,7 +487,10 @@ test('aircraft bindings match F10 defaults and have translated controls', async 
     assert.equal(rows.length, 1, key)
     const [row] = rows
     assert.equal(row.pad, pad)
-    const control = runtime.split('\n').find(line => line.includes('ControlMeta { key: "' + key + '"'))
+    // rustfmt may wrap a ControlMeta literal across lines: match the whole
+    // brace-free entry instead of assuming a single-line struct literal.
+    const entry = runtime.match(new RegExp('ControlMeta\\s*\\{[^{}]*?key:\\s*"' + key + '"[^{}]*?\\}'))
+    const control = entry?.[0]
     assert.ok(control?.includes('default_text: "' + binding + '"'), key)
     assert.ok(control.includes(row.description), key)
     assert.ok(runtime.includes('\n' + key + ' = ' + binding + '\n'), key)

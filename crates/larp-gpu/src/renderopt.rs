@@ -48,7 +48,8 @@ const REAPER_WORDS: [&str; 9] = ["auto", "1", "on", "true", "yes", "0", "off", "
 /// without coupling the two features for new RDNA 4 runs.
 pub(crate) fn reaper_enabled() -> bool {
     static POLICY: OnceLock<ReaperPolicy> = OnceLock::new();
-    let policy = *POLICY.get_or_init(|| ReaperPolicy::parse(std::env::var_os("LARP_REAPER").as_deref()));
+    let policy =
+        *POLICY.get_or_init(|| ReaperPolicy::parse(std::env::var_os("LARP_REAPER").as_deref()));
     policy.active(larp_shader::emit::host_is_rdna4(), release_held())
 }
 
@@ -86,7 +87,8 @@ impl Made {
         // view cannot block the whole heap. Keep the old path for A/B tests.
         static STRIPED: OnceLock<bool> = OnceLock::new();
         let striped = *STRIPED.get_or_init(|| {
-            !std::env::var("LARP_VIEW_STRIPES").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
+            !std::env::var("LARP_VIEW_STRIPES")
+                .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
         });
         Self::with_stripes(count, striped)
     }
@@ -94,7 +96,9 @@ impl Made {
     fn with_stripes(count: usize, striped: bool) -> Self {
         if striped {
             Self::Striped(Box::new(Striped {
-                locks: (0..count.min(STRIPES)).map(|_| Stripe(Mutex::new(()))).collect(),
+                locks: (0..count.min(STRIPES))
+                    .map(|_| Stripe(Mutex::new(())))
+                    .collect(),
                 keys: (0..count).map(|_| AtomicU64::new(0)).collect(),
             }))
         } else {
@@ -376,17 +380,26 @@ mod reaper_tests {
             assert_eq!(policy, ReaperPolicy::Auto);
             assert!(policy.active(true, false));
             assert!(!policy.active(false, false));
-            assert!(policy.active(false, true), "legacy LARP_OPT_RELEASE_HELD also used the reaper");
+            assert!(
+                policy.active(false, true),
+                "legacy LARP_OPT_RELEASE_HELD also used the reaper"
+            );
         }
         assert!(parse(Some("on")).active(false, false));
-        assert!(!parse(Some("off")).active(true, true), "an explicit off wins over both defaults");
+        assert!(
+            !parse(Some("off")).active(true, true),
+            "an explicit off wins over both defaults"
+        );
     }
 
     #[test]
     fn bounded_backlog_admits_an_oversized_solo_resource_without_underflow() {
         assert!(admits(0, 0, MOST_BYTES));
         assert!(!admits(1, MOST_BYTES, 1));
-        assert!(admits(1, MOST_BYTES, 0), "wrappers are still object-bounded");
+        assert!(
+            admits(1, MOST_BYTES, 0),
+            "wrappers are still object-bounded"
+        );
         assert!(!admits(MOST_OBJECTS, 0, 0));
         assert!(admits(2, MOST_BYTES / 2, MOST_BYTES / 2));
         assert!(!admits(2, MOST_BYTES / 2, MOST_BYTES / 2 + 1));
@@ -397,7 +410,11 @@ mod reaper_tests {
         struct Signal(Option<std::sync::mpsc::Sender<std::thread::ThreadId>>);
         impl Drop for Signal {
             fn drop(&mut self) {
-                let _ = self.0.take().expect("signalled once").send(std::thread::current().id());
+                let _ = self
+                    .0
+                    .take()
+                    .expect("signalled once")
+                    .send(std::thread::current().id());
             }
         }
 

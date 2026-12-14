@@ -2235,7 +2235,10 @@ mod tests {
             ));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
-            Self(path)
+            // `migrate` resolves paths with `fs::canonicalize`. Resolve the
+            // fixture root too so assertions hold on Windows, where %TEMP% can
+            // be an 8.3 short path and canonicalize returns a verbatim path.
+            Self(fs::canonicalize(&path).unwrap())
         }
     }
 

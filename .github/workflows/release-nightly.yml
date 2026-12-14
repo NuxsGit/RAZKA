@@ -1,0 +1,341 @@
+name: Release Nightly
+
+on:
+  schedule:
+    - cron: '0 2 * * *' # daily 02:00 UTC (scheduled workflows always run from main)
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: Build & publish even if main has not moved since the last nightly
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write # move the rolling 'nightly' tag and publish the prerelease
+  id-token: write # keyless Sigstore identity for SLSA provenance
+  attestations: write
+
+# A publishing build must never be cancelled halfway through a tag move/upload.
+concurrency:
+  group: release-nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  COREPACK_ENABLE_AUTO_PIN: '0'
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  nightly:
+    name: Build & publish portable nightly
+    runs-on: windows-latest
+    timeout-minutes: 90
+    if: github.ref == 'refs/heads/main'
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout main with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Skip if main has not moved since the rolling nightly
+        id: changes
+        env:
+          NEW_SHA: ${{ github.sha }}
+          FORCE_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force_build }}
+          REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          function Set-Output([string]$Name, [string]$Value) {
+            [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Name=$Value`n", [Text.UTF8Encoding]::new($false))
+          }
+          # Best-effort native call: under Windows PowerShell 5.1, redirecting a
+          # native command's stderr with EAP=Stop can throw on expected failures
+          # (e.g. a 404 or a missing commit), so probe with EAP=Continue locally.
+          function Invoke-Quiet([string]$Exe, [string[]]$ExeArgs) {
+            $ErrorActionPreference = 'Continue'
+            $out = & $Exe @ExeArgs 2>$null
+            $script:LastExit = $LASTEXITCODE
+            return $out
+          }
+          function Try-Gh([string[]]$GhArgs) {
+            $out = Invoke-Quiet 'gh' $GhArgs
+            $script:GhExit = $script:LastExit
+            return $out
+          }
+          $new = $env:NEW_SHA
+          $force = $env:FORCE_BUILD -eq 'true'
+          $prevRaw = Try-Gh @('api', "repos/$($env:REPO)/commits/nightly", '--jq', '.sha')
+          $prev = if ($script:GhExit -eq 0 -and $prevRaw) { ($prevRaw | Select-Object -First 1).Trim() } else { '' }
+          $null = Try-Gh @('api', "repos/$($env:REPO)/releases/tags/nightly", '--jq', '.id')
+          $releaseExists = ($script:GhExit -eq 0)
+          if ($prev -eq $new -and $releaseExists -and -not $force) {
+            Write-Host "main ($new) is already published as nightly; force_build=false -> skipping."
+            Set-Output 'skip' 'true'
+            $global:LASTEXITCODE = $null # powershell wrapper ends with `exit $LASTEXITCODE`
+            return
+          }
+          if ($prev -eq $new -and -not $releaseExists) {
+            Write-Host 'Tag nightly matches HEAD but the release is missing: rebuilding.'
+          }
+          if ($prev -and $prev -ne $new) {
+            $null = Invoke-Quiet 'git' @('cat-file', '-e', "$prev^{commit}")
+            if ($script:LastExit -ne 0) { Write-Host "Previous nightly $prev is not in history; falling back to recent log."; $prev = '' }
+          }
+          # The `powershell` shell wrapper exits with $LASTEXITCODE at end of step:
+          # clear expected non-zero probe results (404 / missing commit) so they
+          # cannot fail an otherwise successful step.
+          $global:LASTEXITCODE = $null
+          $date = (Get-Date).ToUniversalTime().ToString('yyyyMMdd')
+          $short = $new.Substring(0, 7)
+          Set-Output 'skip' 'false'
+          Set-Output 'prev' $prev
+          Set-Output 'sha' $new
+          Set-Output 'date' $date
+          Set-Output 'short' $short
+          Set-Output 'zip_name' "razka-nightly-$date-$short-win64.zip"
+          $prevLabel = if ($prev) { $prev } else { 'none' }
+          Write-Host "Building nightly $date-$short (previous: $prevLabel, force=$force)."
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        if: steps.changes.outputs.skip == 'false'
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo
+        if: steps.changes.outputs.skip == 'false'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ./ -> target
+            ./launcher/src-tauri -> target/launcher
+          shared-key: windows-x86-64-v3
+          save-if: false # release jobs never write to the shared CI cache
+
+      - name: Configure MSVC x64 developer environment
+        if: steps.changes.outputs.skip == 'false'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Install pnpm 11 & Node.js 24
+        if: steps.changes.outputs.skip == 'false'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+          run_install: false
+      - name: Install Node.js 24
+        if: steps.changes.outputs.skip == 'false'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # launcher/pnpm-workspace.yaml sets `storeDir: .pnpm-store`. setup-node
+      # resolves `pnpm store path` at the repository root and would cache (and
+      # fail to save) the unused global store instead: cache the real store.
+      - name: Cache pnpm store (launcher/.pnpm-store)
+        if: steps.changes.outputs.skip == 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: launcher/.pnpm-store
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Locate dxc.exe in the Windows SDK
+        if: steps.changes.outputs.skip == 'false'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $dxc = Get-ChildItem -LiteralPath $kits -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '^\d+\.\d+(\.\d+){0,2}$' |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $dxc) { throw 'dxc.exe not found in the Windows SDK; set DXC.' }
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "DXC=$dxc`n", [Text.UTF8Encoding]::new($false))
+          Write-Host "Using DXC=$dxc"
+
+      # Portable-only build: compiles vodka.exe / vodka-launcher.exe for
+      # x86-64-v3 with fat LTO and packs dist\vodka-win64.zip + shader-replace.
+      - name: Build portable release (x86-64-v3, fat LTO)
+        if: steps.changes.outputs.skip == 'false'
+        run: .\scripts\build-release.ps1 -SkipInstaller
+
+      - name: Rename to RAZKA nightly zip & write SHA256SUMS.txt
+        id: pkg
+        if: steps.changes.outputs.skip == 'false'
+        env:
+          ZIP_NAME: ${{ steps.changes.outputs.zip_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          function Set-Output([string]$Name, [string]$Value) {
+            [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Name=$Value`n", [Text.UTF8Encoding]::new($false))
+          }
+          $zipName = $env:ZIP_NAME
+          # Forward slashes: npm glob used by attest-build-provenance / gh-release
+          # treats backslashes as escape characters; PowerShell accepts '/' natively.
+          $zip = "dist/$zipName"
+          Move-Item -LiteralPath 'dist\vodka-win64.zip' -Destination $zip -Force
+          if ((Get-Item -LiteralPath $zip).Length -lt 1MB) { throw "Nightly zip '$zip' is missing or too small." }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          $sumsPath = Join-Path (Resolve-Path 'dist') 'SHA256SUMS.txt'
+          [IO.File]::WriteAllText($sumsPath, "$hash  $zipName`n", [Text.Encoding]::ASCII)
+          Set-Output 'zip' $zip
+          Set-Output 'sums' 'dist/SHA256SUMS.txt'
+          Write-Host "Packaged $zipName ($hash)"
+
+      - name: Attest build provenance (SLSA / Sigstore)
+        if: steps.changes.outputs.skip == 'false'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.sums }}
+
+      - name: Compose nightly notes (commits since last nightly, SHA-256, GPLv3 §6 source)
+        id: notes
+        if: steps.changes.outputs.skip == 'false'
+        env:
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+          PREV_SHA: ${{ steps.changes.outputs.prev }}
+          NEW_SHA: ${{ steps.changes.outputs.sha }}
+          NIGHTLY_DATE: ${{ steps.changes.outputs.date }}
+          NIGHTLY_SHORT: ${{ steps.changes.outputs.short }}
+          NIGHTLY_ZIP: ${{ steps.changes.outputs.zip_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          function Set-Output([string]$Name, [string]$Value) {
+            [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Name=$Value`n", [Text.UTF8Encoding]::new($false))
+          }
+          $repo = $env:REPO; $server = $env:SERVER
+          $date = $env:NIGHTLY_DATE; $short = $env:NIGHTLY_SHORT
+          if ($env:PREV_SHA) {
+            $range = "$($env:PREV_SHA.Substring(0,7))...$short"
+            $commits = @(& git log --no-merges -n 40 --pretty=format:'- `%h` %s' "$($env:PREV_SHA)..$($env:NEW_SHA)")
+            if ($LASTEXITCODE -ne 0 -or -not $commits) {
+              $range = "up to $short"
+              $commits = @(& git log --no-merges -n 20 --pretty=format:'- `%h` %s')
+            }
+          } else {
+            $range = "up to $short"
+            $commits = @(& git log --no-merges -n 20 --pretty=format:'- `%h` %s')
+          }
+          $log = ($commits -join "`n")
+          # Single source of truth: render the exact SHA256SUMS.txt being uploaded.
+          $sumsText = (Get-Content -Raw -LiteralPath 'dist/SHA256SUMS.txt').Trim()
+          # Immutable exact-source archive for THIS commit (GPL-3.0-or-later §6).
+          $sourceUrl = "$server/$repo/archive/$($env:NEW_SHA).zip"
+          $lines = @(
+            '> [!WARNING]'
+            '> **Pre-v1.0 Nightly Build** — unstable daily snapshot of `main` for AMD Radeon testing. Not pushed through the stable auto-update channel; back up your settings and saves first. Prefer a tagged **Stable** release for everyday play.'
+            ''
+            "## RAZKA Nightly ``$date-$short``"
+            "- **Commit:** [``$($env:NEW_SHA)``]($server/$repo/commit/$($env:NEW_SHA))"
+            "- **Range:** ``$range``"
+            '- **Target:** Windows x64 (`x86-64-v3` / AVX2), portable build (no installer).'
+            ''
+            '### Commits in this nightly'
+            $log
+            ''
+            '### SHA-256'
+            '```text'
+            $sumsText
+            '```'
+            'Verify after download (PowerShell + GitHub CLI):'
+            '```powershell'
+            "(Get-FileHash -Algorithm SHA256 .\$($env:NIGHTLY_ZIP)).Hash.ToLower()"
+            "gh attestation verify $($env:NIGHTLY_ZIP) --repo $repo"
+            '```'
+            ''
+            '### Source code & license (GPL-3.0-or-later)'
+            "RAZKA is free software under **GPL-3.0-or-later**, derived from [skuza-oss/vodka](https://github.com/skuza-oss/vodka) and the upstream ``larp`` project; ``LICENSE`` is included in the archive. In accordance with **GPLv3 section 6**, the exact corresponding source for these binaries (commit ``$($env:NEW_SHA)``) is available at:"
+            "- $sourceUrl"
+            "- $server/$repo/tree/$($env:NEW_SHA)"
+            'Proprietary GPU runtimes (AMD FidelityFX, D3D12 Agility, NVIDIA DLSS…) are **not** redistributed here; the launcher downloads them from their publishers.'
+          )
+          $body = $lines -join "`n"
+          $bodyPath = Join-Path (Resolve-Path 'dist') 'nightly-body.md'
+          [IO.File]::WriteAllText($bodyPath, $body, [Text.UTF8Encoding]::new($false))
+          Set-Output 'body' 'dist/nightly-body.md'
+          Set-Output 'title' "RAZKA Nightly ($date · $short)"
+          $global:LASTEXITCODE = $null
+
+      - name: Move rolling 'nightly' tag to HEAD & remove previous assets
+        if: steps.changes.outputs.skip == 'false'
+        env:
+          REPO: ${{ github.repository }}
+          NEW_SHA: ${{ steps.changes.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Quiet([string]$Exe, [string[]]$ExeArgs) {
+            $ErrorActionPreference = 'Continue'
+            $out = & $Exe @ExeArgs 2>$null
+            $script:LastExit = $LASTEXITCODE
+            return $out
+          }
+          function Try-Gh([string[]]$GhArgs) {
+            $out = Invoke-Quiet 'gh' $GhArgs
+            $script:GhExit = $script:LastExit
+            return $out
+          }
+          $repo = $env:REPO
+          $null = Try-Gh @('api', "repos/$repo/git/ref/tags/nightly")
+          if ($script:GhExit -eq 0) {
+            & gh api -X PATCH "repos/$repo/git/refs/tags/nightly" -f "sha=$($env:NEW_SHA)" -F force=true | Out-Null
+          } else {
+            & gh api -X POST "repos/$repo/git/refs" -f 'ref=refs/tags/nightly' -f "sha=$($env:NEW_SHA)" | Out-Null
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to move the nightly tag.' }
+          $releaseId = Try-Gh @('api', "repos/$repo/releases/tags/nightly", '--jq', '.id')
+          if ($script:GhExit -eq 0 -and $releaseId) {
+            $rid = ($releaseId | Select-Object -First 1).Trim()
+            $assetIds = @(Try-Gh @('api', "repos/$repo/releases/$rid/assets?per_page=100", '--jq', '.[].id'))
+            foreach ($aid in $assetIds) {
+              if ($aid) {
+                & gh api -X DELETE "repos/$repo/releases/assets/$aid" | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "Failed to delete old nightly asset $aid." }
+              }
+            }
+            Write-Host "Cleared $(@($assetIds).Count) old asset(s) from nightly release $rid."
+          }
+          # First-ever nightly has no release yet (expected 404 above): do not let
+          # that probe's exit code become the step's exit code.
+          $global:LASTEXITCODE = $null
+
+      - name: Publish rolling prerelease 'nightly'
+        if: steps.changes.outputs.skip == 'false'
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: nightly
+          target_commitish: ${{ steps.changes.outputs.sha }}
+          name: ${{ steps.notes.outputs.title }}
+          body_path: ${{ steps.notes.outputs.body }}
+          prerelease: true
+          make_latest: 'false'
+          draft: false
+          fail_on_unmatched_files: true
+          files: |
+            ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.sums }}
+
+      - name: Upload run artifact (7-day mirror)
+        if: steps.changes.outputs.skip == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: razka-nightly-${{ steps.changes.outputs.date }}-${{ steps.changes.outputs.short }}-win64
+          path: |
+            ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.sums }}
+          if-no-files-found: error
+          retention-days: 7

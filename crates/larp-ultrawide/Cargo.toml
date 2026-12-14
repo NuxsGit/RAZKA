@@ -4,6 +4,8 @@ description = "Ultrawide and any-resolution support: VI-Ultrawide v0.1.9 by outc
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+# Vendored VI-Ultrawide (outcome/VI-Ultrawide), MIT; see LICENSE and CREDITS.txt.
+license = "MIT"
 publish.workspace = true
 
 [dependencies]

@@ -1,0 +1,185 @@
+name: Security & Compliance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 3 * * 1' # Mondays 03:00 UTC
+  workflow_dispatch:
+
+# Least privilege by default; only the CodeQL job elevates security-events/actions.
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.ref != 'refs/heads/main' }}
+
+jobs:
+  # CVEs (both Cargo.lock + pnpm-lock.yaml), GPL-3.0 license policy, crate bans
+  # and source restrictions. ubuntu-latest is required because
+  # EmbarkStudios/cargo-deny-action is a Docker action.
+  dependencies:
+    name: Audit & licenses (cargo-audit, cargo-deny, pnpm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      checks: write # rustsec/audit-check publishes its report as a Check Run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: RustSec audit — runtime workspace
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: .
+
+      - name: RustSec audit — Tauri launcher
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: launcher/src-tauri
+
+      # Both calls run from the repo root (the action's docker entrypoint only
+      # `cd`s inside a rustup subshell), so the single root deny.toml is used for
+      # both manifests. `arguments: ''` overrides the action's `--all-features`
+      # default: licenses/bans/sources are checked on the graph we actually ship,
+      # while rustsec/audit-check above already audits every crate in Cargo.lock
+      # (including optional features) for CVEs.
+      - name: cargo-deny — runtime (advisories, bans, licenses, sources)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          manifest-path: ./Cargo.toml
+          arguments: ''
+          log-level: warn
+
+      - name: cargo-deny — Tauri launcher
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          manifest-path: ./launcher/src-tauri/Cargo.toml
+          arguments: ''
+          log-level: warn
+
+      - name: Install pnpm 11 & Node.js 24
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+          run_install: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          # No `pnpm install` in this job (`pnpm audit` only): nothing to cache.
+
+      - name: pnpm audit (fails on high & critical)
+        working-directory: launcher
+        env:
+          COREPACK_ENABLE_AUTO_PIN: '0'
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm audit --audit-level=high
+
+  # Static analysis of the TypeScript launcher AND of the workflow files
+  # themselves. Both languages use build-mode: none (no compilation required).
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # upload SARIF to Security → Code scanning
+      actions: read # required for the 'actions' language
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - javascript-typescript
+          - actions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-and-quality
+      - name: Analyze & upload SARIF
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        with:
+          category: /language:${{ matrix.language }}
+          # Dependabot PRs receive a read-only token without security-events:write;
+          # still run the analysis, but skip SARIF upload/processing wait there.
+          upload: ${{ github.actor != 'dependabot[bot]' }}
+          wait-for-processing: ${{ github.actor != 'dependabot[bot]' }}
+
+  # Full-history secret scan (fetch-depth: 0 is required). Free on personal
+  # accounts (NuxsGit); org-owned repos need a GITLEAKS_LICENSE secret.
+  gitleaks:
+    name: Gitleaks — full git history
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_VERSION: '8.24.3'
+          GITLEAKS_ENABLE_SUMMARY: 'true'
+      - name: Surface findings as check annotations
+        if: failure()
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const candidates = [
+            path.join(process.env.GITHUB_WORKSPACE || '.', 'results.sarif'),
+            path.join(process.env.HOME || '', 'results.sarif'),
+          ];
+          const file = candidates.find((candidate) => fs.existsSync(candidate));
+          if (!file) {
+            console.log('No results.sarif report found.');
+            process.exit(0);
+          }
+          const sarif = JSON.parse(fs.readFileSync(file, 'utf8'));
+          for (const run of sarif.runs || []) {
+            for (const result of run.results || []) {
+              const loc = (result.locations?.[0]?.physicalLocation) || {};
+              const uri = loc.artifactLocation?.uri || '';
+              const line = loc.region?.startLine || 1;
+              const text = (result.message?.text || '').replace(/[\r\n]+/g, ' ');
+              console.log(`::error file=${uri},line=${line},title=${result.ruleId}::${text}`);
+              console.log(`[gitleaks] ${result.ruleId} ${uri}:${line} ${text}`);
+            }
+          }
+          NODE
+
+  # Legal / DMCA guard: RAZKA must never ship original game data, DRM containers
+  # or proprietary GPU SDK binaries (runtimes are fetched by get-runtimes.ps1).
+  # Logic lives in scripts/proprietary-guard.ps1 so it can also be run locally.
+  proprietary-guard:
+    name: Proprietary files & >15 MiB binary guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan every tracked file
+        run: pwsh -NoProfile -File ./scripts/proprietary-guard.ps1

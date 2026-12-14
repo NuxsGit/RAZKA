@@ -463,9 +463,10 @@ fn eval_half_dxil(shader: &super::Shader, result: super::V) -> u16 {
                         let fb = half_to_f64(b);
                         if fa.is_nan() {
                             b
-                        } else if fb.is_nan() {
-                            a
-                        } else if (opcode == 35 && fa >= fb) || (opcode == 36 && fa <= fb) {
+                        } else if fb.is_nan()
+                            || (opcode == 35 && fa >= fb)
+                            || (opcode == 36 && fa <= fb)
+                        {
                             a
                         } else {
                             b

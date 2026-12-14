@@ -1,0 +1,79 @@
+version: 2
+# Weekly, grouped dependency updates to keep PR volume low.
+# NOTE: RAZKA has TWO Cargo workspaces (runtime at /, Tauri backend at
+# /launcher/src-tauri, each with its own Cargo.lock) plus the pnpm frontend and
+# the GitHub Actions themselves (all pinned by commit SHA; Dependabot updates
+# both the SHA and the version comment).
+# `dependencies` is auto-created by Dependabot; optional labels (launcher, ci)
+# are applied when they exist and silently ignored otherwise.
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:00'
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    versioning-strategy: auto
+    groups:
+      rust-runtime:
+        patterns: ['*']
+    labels: [dependencies]
+    commit-message:
+      prefix: chore(deps)
+      include: scope
+
+  - package-ecosystem: cargo
+    directory: /launcher/src-tauri
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:15'
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    versioning-strategy: auto
+    groups:
+      rust-launcher:
+        patterns: ['*']
+    labels: [dependencies, launcher]
+    commit-message:
+      prefix: chore(deps)
+      include: scope
+
+  - package-ecosystem: npm # pnpm via launcher/pnpm-lock.yaml
+    directory: /launcher
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:30'
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    versioning-strategy: increase-if-necessary
+    groups:
+      pnpm-launcher:
+        patterns: ['*']
+    labels: [dependencies, launcher]
+    commit-message:
+      prefix: chore(deps)
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:45'
+      timezone: Etc/UTC
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ['*']
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: chore(ci)
+      include: scope
