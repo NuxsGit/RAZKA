@@ -285,7 +285,7 @@ async fn install_update(
                 .map_err(|_| anyhow::anyhow!("Another installation or update is already in progress"))?;
             ensure!(
                 !state.runner.busy(),
-                "Stop VODKA before installing an update"
+                "Stop RAZKA before installing an update"
             );
             freeze_for_update(&state.settings_io, || {
                 updater::install_and_restart(&app, &state.base, &larp_exe, version.as_deref())
@@ -519,7 +519,7 @@ static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
 
 #[cfg(windows)]
 fn window_error_message(error: &str, runtime_available: bool) -> String {
-    let mut message = format!("VODKA could not open the launcher window.\n\n{error}");
+    let mut message = format!("RAZKA could not open the launcher window.\n\n{error}");
     if !runtime_available {
         message.push_str(
             "\n\nThe launcher uses Microsoft Edge WebView2 to display its interface. \
@@ -538,7 +538,7 @@ fn show_window_error(error: &tauri::Error) {
     let message = window_error_message(&error.to_string(), tauri::webview_version().is_ok());
     // The webview failed to open, so there is no parent window or web UI to show this error.
     unsafe {
-        let _ = MessageBoxW(None, &HSTRING::from(message), w!("VODKA Launcher"), MB_OK | MB_ICONERROR);
+        let _ = MessageBoxW(None, &HSTRING::from(message), w!("RAZKA Launcher"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -569,7 +569,11 @@ fn main() {
             } else if use_legacy_directory(legacy, cfg!(debug_assertions)) {
                 legacy.to_owned()
             } else {
-                app.path().app_config_dir()?
+                let current = app.path().app_config_dir()?;
+                if let Ok(config_root) = app.path().config_dir() {
+                    adopt_vodka_config_dir(&config_root.join("app.skuza.vodka"), &current);
+                }
+                current
             };
             let webview_data = base.join("webview");
             fs::create_dir_all(&webview_data)?;
@@ -660,6 +664,75 @@ fn release_only_reuses_an_existing_legacy_configuration() {
     assert!(!use_legacy_directory(&old, false));
     fs::write(old.join("launcher-config.json"), b"{}").unwrap();
     assert!(use_legacy_directory(&old, false));
+}
+
+/// VODKA -> RAZKA identifier migration (`app.skuza.vodka` -> `app.skuza.razka`).
+/// When the new RAZKA app-config dir has no `launcher-config.json` yet but the
+/// pre-rebrand one does, copy the legacy profile over without overwriting
+/// anything and without deleting the original folder. Best-effort: on any I/O
+/// error the launcher simply starts with its defaults.
+fn adopt_vodka_config_dir(previous: &Path, current: &Path) {
+    if previous == current
+        || current.join("launcher-config.json").is_file()
+        || !previous.join("launcher-config.json").is_file()
+    {
+        return;
+    }
+    // The configuration lands first so an interrupted copy still leaves a
+    // usable RAZKA profile behind; the WebView2 data (UI scale) follows.
+    let from = previous.join("launcher-config.json");
+    let to = current.join("launcher-config.json");
+    if fs::create_dir_all(current).is_err() || fs::copy(&from, &to).is_err() {
+        return;
+    }
+    let _ = copy_missing_tree(previous, current, 0);
+}
+
+fn copy_missing_tree(source: &Path, dest: &Path, depth: usize) -> std::io::Result<()> {
+    if depth > 8 || !source.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let target = dest.join(entry.file_name());
+        let kind = entry.file_type()?;
+        // Never follow reparse points / symlinks out of the old profile.
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            copy_missing_tree(&entry.path(), &target, depth + 1)?;
+        } else if kind.is_file() && !target.exists() {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn vodka_config_dir_is_adopted_once_without_overwriting_razka_settings() {
+    let temp = tempfile::tempdir().unwrap();
+    let previous = temp.path().join("app.skuza.vodka");
+    let current = temp.path().join("app.skuza.razka");
+    fs::create_dir_all(previous.join("webview")).unwrap();
+    fs::write(previous.join("launcher-config.json"), b"{\"vodka\":true}").unwrap();
+    fs::write(previous.join("webview/Local Storage leveldb"), b"zoom").unwrap();
+
+    adopt_vodka_config_dir(&previous, &current);
+    assert_eq!(fs::read(current.join("launcher-config.json")).unwrap(), b"{\"vodka\":true}");
+    assert_eq!(fs::read(current.join("webview/Local Storage leveldb")).unwrap(), b"zoom");
+    // The legacy folder stays intact as a safety copy.
+    assert!(previous.join("launcher-config.json").is_file());
+
+    // A later launch with an existing RAZKA configuration never overwrites it.
+    fs::write(current.join("launcher-config.json"), b"{\"razka\":true}").unwrap();
+    fs::write(previous.join("launcher-config.json"), b"{\"changed\":true}").unwrap();
+    adopt_vodka_config_dir(&previous, &current);
+    assert_eq!(fs::read(current.join("launcher-config.json")).unwrap(), b"{\"razka\":true}");
+    // A missing legacy profile is a no-op.
+    adopt_vodka_config_dir(&temp.path().join("absent"), &current.join("other"));
+    assert!(!current.join("other").exists());
 }
 
 fn portable_directory(dir: &Path) -> bool {

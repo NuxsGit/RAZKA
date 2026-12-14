@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Copies a GitHub release of VODKA to the git.gtahub.st mirror (Forgejo), which the launcher's updater uses when GitHub is down.
+Copies a GitHub release of RAZKA to the git.gtahub.st mirror (Forgejo), which the launcher's updater uses when GitHub is down.
 
 .DESCRIPTION
 Pushes main and all tags to https://git.gtahub.st/skuza/vodka, creates the release for -Tag with the
@@ -30,7 +30,10 @@ $api = "https://git.gtahub.st/api/v1/repos/$Owner/$Repo"
 $root = Split-Path -Parent $PSScriptRoot
 
 $zip = Join-Path $Dist 'vodka-win64.zip'
-$setup = Join-Path $Dist 'VODKA-Setup.exe'
+# RAZKA-Setup.exe since the rebrand; accept the pre-rebrand name for older tags.
+$setup = Join-Path $Dist 'RAZKA-Setup.exe'
+if (-not (Test-Path -LiteralPath $setup)) { $setup = Join-Path $Dist 'VODKA-Setup.exe' }
+$setupName = Split-Path -Leaf $setup
 $sums = Join-Path $Dist 'SHA256SUMS.txt'
 foreach ($f in $zip, $sums) { if (-not (Test-Path -LiteralPath $f)) { throw "Missing $f" } }
 $sumsText = Get-Content -LiteralPath $sums -Raw
@@ -39,7 +42,7 @@ if ($sumsText -notmatch [regex]::Escape($hash)) { throw "SHA256SUMS.txt does not
 $assets = @($zip, $sums)
 if (Test-Path -LiteralPath $setup) {
     $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLower()
-    if ($sumsText -notmatch [regex]::Escape($setupHash)) { throw "SHA256SUMS.txt does not list $setupHash for VODKA-Setup.exe" }
+    if ($sumsText -notmatch [regex]::Escape($setupHash)) { throw "SHA256SUMS.txt does not list $setupHash for $setupName" }
     $assets = @($zip, $setup, $sums)
 }
 

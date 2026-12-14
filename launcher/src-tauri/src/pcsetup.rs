@@ -368,7 +368,7 @@ fn check_gpu(facts: &Facts) -> Check {
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
     match facts.vendor {
         0x10de => Check::new("gpu", title, Status::Ok, vram),
-        0x1002 => Check::new("gpu", title, Status::Info, format!("{vram} · AMD Radeon (Experimental)")),
+        0x1002 => Check::new("gpu", title, Status::Ok, format!("{vram} · AMD Radeon")),
         _ => Check::new("gpu", title, Status::Warn, vram),
     }
 }
@@ -713,7 +713,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             )
         } else {
             format!(
-                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only VODKA's shipped shaders remain."
+                "Found {n} unrecognized extra file(s) in shader-replace. Clean them so only RAZKA's shipped shaders remain."
             )
         };
         let status = if audit.has_victory_marker || audit.foreign_dxil > 0 {
@@ -728,7 +728,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.",
+            "The shader-replace folder has no RAZKA shader files. Re-extract shader-replace from vodka-win64.zip.",
         );
     }
     if config.paths.shader_replace.as_os_str().is_empty() && !audit.is_source_tree
@@ -739,14 +739,14 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Warn,
-            format!("Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching VODKA release."),
+            format!("Incomplete bundled shader pack ({missing} missing). Restore shader-replace from the matching RAZKA release."),
         );
     }
     Check::new(
         "shaders",
         title,
         Status::Ok,
-        format!("Clean ({} VODKA shader files, no foreign shader packs).", audit.vodka_files),
+        format!("Clean ({} RAZKA shader files, no foreign shader packs).", audit.vodka_files),
     )
 }
 
@@ -777,7 +777,7 @@ fn check_controllers(procs: &[String]) -> Check {
             "remappers",
             title,
             Status::Ok,
-            "None running. If buttons still feel swapped, turn off Steam Input for VODKA (when added to Steam) and the controller's own remap app (e.g. SCUF).",
+            "None running. If buttons still feel swapped, turn off Steam Input for RAZKA (when added to Steam) and the controller's own remap app (e.g. SCUF).",
         )
     } else {
         Check::new(
@@ -785,7 +785,7 @@ fn check_controllers(procs: &[String]) -> Check {
             title,
             Status::Warn,
             format!(
-                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (VODKA reads Xbox, PlayStation and most pads directly).",
+                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (RAZKA reads Xbox, PlayStation and most pads directly).",
                 found.join(", ")
             ),
         )
@@ -1147,7 +1147,8 @@ mod tests {
     fn radeon_does_not_offer_nvidia_fixes() {
         let facts = Facts { vendor: 0x1002, gpu: "AMD Radeon".into(), vram_gb: 12., ..Facts::default() };
         let check = check_gpu(&facts);
-        assert_eq!(check.status, Status::Info);
+        assert_eq!(check.status, Status::Ok);
+        assert!(check.detail.contains("AMD Radeon"));
         assert!(check.fix.is_none());
         assert!(check_driver(&facts).is_none());
     }

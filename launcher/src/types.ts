@@ -16,13 +16,13 @@ export type Language =
   | 'ko'
 export type Tab = 'Play' | 'Setup' | 'Settings' | 'Mods' | 'Runtimes' | 'Console'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
-export type SettingsTab = 'graphics' | 'upscaling' | 'keybinds' | 'game' | 'advanced'
+export type SettingsTab = 'graphics' | 'upscaling' | 'radeon' | 'keybinds' | 'game' | 'advanced'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
 export type AutoCenterMode = 'auto' | 'off' | 'on'
 export type LogFilter = 'all' | 'game' | 'shaders'
-export type PresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk' | 'ink'
-export type BackendPresetId = 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk'
+export type PresetId = 'radeon' | 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk' | 'ink'
+export type BackendPresetId = 'radeon' | 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk'
 
 export interface Paths {
   gameDir: string
@@ -127,6 +127,8 @@ export interface UpdateProgress {
 export interface Hardware {
   gpu: string | null
   vendorId: number | null
+  /** PCI device id from DXGI (native AMD generation / RDNA 4 detection). */
+  deviceId?: number | null
   vramBytes: number | null
   logicalCores: number
   os: string
@@ -193,7 +195,7 @@ export interface LiveTelemetry {
 }
 
 export interface Bindings {
-  /** bindings.ini `Enabled`; false when the user turned VODKA's mouse & keyboard off (e.g. for TrueKeys). Not editable in the UI, only round-tripped. */
+  /** bindings.ini `Enabled`; false when the user turned RAZKA's mouse & keyboard off (e.g. for TrueKeys). Not editable in the UI, only round-tripped. */
   enabled: boolean
   sensitivity: number
   nativeAim: boolean

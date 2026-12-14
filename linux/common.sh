@@ -2,7 +2,7 @@
 # Shared by run.sh and setup.sh. Adapted from XiRIseven's #204 and LarpCity.
 # shellcheck shell=bash
 
-die() { printf 'VODKA: %s\n' "$*" >&2; exit 1; }
+die() { printf 'RAZKA: %s\n' "$*" >&2; exit 1; }
 
 linux_path() {
     local path
@@ -49,7 +49,7 @@ layout() {
     for candidate in "$bin"/[dD]3[dD][cC][oO][mM][pP][iI][lL][eE][rR]_47.[dD][lL][lL]; do
         [[ -e $candidate || -L $candidate ]] || continue
         [[ ! -e $compiler || $compiler -ef $candidate ]] ||
-            die "Multiple copies of d3dcompiler_47.dll in $bin. Use a clean VODKA folder."
+            die "Multiple copies of d3dcompiler_47.dll in $bin. Use a clean RAZKA folder."
         compiler=$candidate
     done
     compiler_sha=3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914
@@ -109,7 +109,8 @@ runner_paths() {
     base=${XDG_DATA_HOME:-$HOME/.local/share}/vodka
     data=$(state_path "${LARP_LINUX_DATA:-${LARP_DATA_DIR:-$base/data}}")
     cache=$(state_path "${LARP_LINUX_CACHE:-${LARP_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/vodka}}")
-    runner=${VODKA_RUNNER:-proton}
+    # RAZKA_RUNNER takes precedence; VODKA_RUNNER stays supported for existing setups.
+    runner=${RAZKA_RUNNER:-${VODKA_RUNNER:-proton}}
     WINEPREFIX=$(state_path "${WINEPREFIX:-$base/$runner}")
     export WINEPREFIX
     [[ $data/ != "$cache/"* && $cache/ != "$data/"* ]] ||
@@ -131,7 +132,7 @@ runner_paths() {
             check_wine_dll d3d12core
             check_wine_dll dxgi
             ;;
-        *) die 'VODKA_RUNNER must be proton or wine.' ;;
+        *) die 'RAZKA_RUNNER (or legacy VODKA_RUNNER) must be proton or wine.' ;;
     esac
     command_path=$(realpath -s -- "$command_path")
 }
@@ -148,7 +149,7 @@ preflight() {
     done
     runner_paths
     if ! matches_hash "$compiler" "$compiler_sha"; then
-        [[ ! -e $compiler && ! -L $compiler ]] || die "Unexpected compiler at $compiler. Use a clean VODKA folder."
+        [[ ! -e $compiler && ! -L $compiler ]] || die "Unexpected compiler at $compiler. Use a clean RAZKA folder."
         matches_hash "$WINEPREFIX/drive_c/windows/system32/d3dcompiler_47.dll" "$compiler_sha" ||
             matches_hash "$WINEPREFIX/pfx/drive_c/windows/system32/d3dcompiler_47.dll" "$compiler_sha" ||
             die 'Missing Microsoft shader compiler. Run bash linux/setup.sh --install-compiler.'

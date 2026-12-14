@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds and packages the portable Windows x64 release (vodka.exe and vodka-launcher.exe).
+Builds and packages the portable Windows x64 release (vodka.exe and razka-launcher.exe).
 .DESCRIPTION
 Both programs are built from the current checkout with a fresh build ID (commit + time) that is
 compiled into them (apps/larp/build.rs, launcher/src-tauri/build.rs). Before and after zipping,
@@ -244,7 +244,7 @@ if ($SkipBuild) {
 }
 
 Assert-BuildId 'vodka.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
-Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
+Assert-BuildId 'razka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
 
 # build.rs writes shader output below the checkout, independent of CARGO_TARGET_DIR.
 $shaderSource = Join-Path $repo 'shaders\replace'
@@ -313,14 +313,14 @@ foreach ($source in $sources) {
 
 $package = 'vodka-win64'
 $zipName = "$package.zip"
-$setupName = 'VODKA-Setup.exe'
+$setupName = 'RAZKA-Setup.exe'
 $dist = Join-Path $repo 'dist'
 $release = Join-Path $dist $package
 $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part')
 $payload = Join-Path $stage $package
 $backup = Join-Path $stage 'previous'
 
-$rootFiles = @('vodka.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
+$rootFiles = @('vodka.exe', 'razka-launcher.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
 $subfolders = @{
     'linux' = '^((setup|run|common)\.sh|README\.md)$'
     'scripts' = '^get-runtimes\.ps1$'
@@ -381,6 +381,10 @@ try {
         New-Item -ItemType Directory -Path (Join-Path $payload $folder) | Out-Null
     }
     Copy-Item -LiteralPath $exe -Destination (Join-Path $payload 'vodka.exe')
+    Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $payload 'razka-launcher.exe')
+    # Compatibility copy: launchers older than the RAZKA rename require a
+    # vodka-launcher.exe member to self-update. New launchers prefer the razka
+    # name and the NSIS installer excludes this duplicate.
     Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $payload 'vodka-launcher.exe')
     foreach ($name in $copies.Keys) {
         Copy-Item -LiteralPath (Join-Path $repo $copies[$name]) -Destination (Join-Path $payload $name)
@@ -395,7 +399,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $stage $zipName
-    $entryNames = @('vodka.exe', 'vodka-launcher.exe') + @($copies.Keys) +
+    $entryNames = @('vodka.exe', 'razka-launcher.exe', 'vodka-launcher.exe') + @($copies.Keys) +
         @($shaderFiles.Keys | ForEach-Object { "shader-replace/$_" })
     $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -414,7 +418,7 @@ try {
         foreach ($entry in $archive.Entries) { $entries[$entry.FullName] = $entry }
         $missing = @($entryNames | Where-Object { -not $entries.ContainsKey($_) })
         if ($missing) { throw "The zip is missing: $($missing -join ', ')." }
-        foreach ($name in @('vodka.exe', 'vodka-launcher.exe')) {
+        foreach ($name in @('vodka.exe', 'razka-launcher.exe', 'vodka-launcher.exe')) {
             $memory = New-Object IO.MemoryStream
             $stream = $entries[$name].Open()
             try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
@@ -430,7 +434,7 @@ try {
 
     $setup = $null
     if ($makensis) {
-        $nsi = Join-Path $PSScriptRoot 'vodka-setup.nsi'
+        $nsi = Join-Path $PSScriptRoot 'razka-setup.nsi'
         $icon = Join-Path $launcherDir 'src-tauri\icons\icon.ico'
         $setup = Join-Path $stage $setupName
         # Derive the uninstaller from the ZIP allowlist. User scripts and

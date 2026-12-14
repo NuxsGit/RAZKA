@@ -162,7 +162,8 @@ jobs:
           [IO.File]::AppendAllText($env:GITHUB_ENV, "DXC=$dxc`n", [Text.UTF8Encoding]::new($false))
           Write-Host "Using DXC=$dxc"
 
-      # Portable-only build: compiles vodka.exe / vodka-launcher.exe for
+      # Portable-only build: compiles vodka.exe / razka-launcher.exe (plus the
+      # vodka-launcher.exe compatibility copy) for
       # x86-64-v3 with fat LTO and packs dist\vodka-win64.zip + shader-replace.
       - name: Build portable release (x86-64-v3, fat LTO)
         if: steps.changes.outputs.skip == 'false'

@@ -620,17 +620,18 @@ pub(crate) fn detect(ctx: &ScanContext, extra: Option<&Path>) -> Vec<LegacyInsta
 
 fn active_install(ctx: &ScanContext, layout: &Layout) -> bool {
     let root = &layout.install.root;
+    let canonical_launcher = |name: &str| {
+        root.join(name)
+            .canonicalize()
+            .is_ok_and(|exe| same_path(&exe, &ctx.current_exe))
+    };
     if same_path(root, &ctx.base)
         || ctx
             .current_exe
             .parent()
             .is_some_and(|dir| same_path(root, dir))
-        || layout
-            .install
-            .root
-            .join("vodka-launcher.exe")
-            .canonicalize()
-            .is_ok_and(|exe| same_path(&exe, &ctx.current_exe))
+        || canonical_launcher("razka-launcher.exe")
+        || canonical_launcher("vodka-launcher.exe")
     {
         return true;
     }
@@ -2152,13 +2153,21 @@ fn migrate_at(
         let runtime_stats = plan.stage_file(runtime, &runtime_dest)?;
         deployed_files = deployed_files.saturating_add(runtime_stats.files);
         plan.archive_into(&runtime_dest, archive_path(root, &stamp, "vodka.exe"))?;
-        let launcher_dest = root.join("vodka-launcher.exe");
+        let launcher_dest = root.join("razka-launcher.exe");
         let launcher_stats = plan.stage_file(&ctx.scan.current_exe, &launcher_dest)?;
         deployed_files = deployed_files.saturating_add(launcher_stats.files);
         plan.archive_into(
             &launcher_dest,
-            archive_path(root, &stamp, "vodka-launcher.exe"),
+            archive_path(root, &stamp, "razka-launcher.exe"),
         )?;
+        // Old executables move to backups\legacy-launcher, never deleted.
+        let legacy_launcher = root.join("vodka-launcher.exe");
+        if plain_file(&legacy_launcher) && !same_path(&legacy_launcher, &ctx.scan.current_exe) {
+            plan.move_to_archive(
+                &legacy_launcher,
+                archive_path(root, &stamp, "vodka-launcher.exe"),
+            )?;
+        }
 
         let old_marker = root.join("vodka-portable.txt");
         let marker_bytes = if plain_file(&old_marker) {
@@ -2546,9 +2555,10 @@ mod tests {
         );
         assert_eq!(fs::read(source.join("vodka.exe")).unwrap(), b"new runtime");
         assert_eq!(
-            fs::read(source.join("vodka-launcher.exe")).unwrap(),
+            fs::read(source.join("razka-launcher.exe")).unwrap(),
             b"RAZKA-Launcher/1.0.0\0"
         );
+        assert!(!source.join("vodka-launcher.exe").exists());
         assert_eq!(
             fs::read(
                 source

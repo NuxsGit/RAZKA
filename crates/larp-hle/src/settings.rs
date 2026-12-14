@@ -247,13 +247,17 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
             .map(|c| c.value),
         Target::FrameWarp => larp_gpu::framewarp::Mode::parse(&text).map(|m| f64::from(m as u8)),
-        // The same, or the variable's numbers: 0 none, 1 or 2 one picture
-        // to each frame, 3 two, 4 three.
+        // The same, or the variable's numbers (present-rate multiplier):
+        // 0 none, 1 or 2 one picture to each frame, 3 two, … 8 seven.
         Target::FrameGeneration => match text.trim() {
             "0" => Some(0.0),
             "1" | "2" => Some(1.0),
             "3" => Some(2.0),
             "4" => Some(3.0),
+            "5" => Some(4.0),
+            "6" => Some(5.0),
+            "7" => Some(6.0),
+            "8" => Some(7.0),
             t => s
                 .choices
                 .iter()
@@ -1242,6 +1246,26 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_generation_ini_choices_cover_off_through_8x() {
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::FrameGeneration)
+            .unwrap();
+        assert_eq!(parse(def, "default"), Some(None));
+        let rates = ["off", "2x", "3x", "4x", "5x", "6x", "7x", "8x"];
+        for (index, text) in rates.into_iter().enumerate() {
+            assert_eq!(parse(def, text), Some(Some(index)), "{text}");
+            let upper = text.to_uppercase();
+            assert_eq!(parse(def, &upper), Some(Some(index)), "{text}");
+        }
+        // Hand-written generated-frame counts resolve through choice values.
+        assert_eq!(parse(def, "0"), Some(Some(0)));
+        assert_eq!(parse(def, "7"), Some(Some(7)));
+        assert_eq!(parse(def, "8"), None);
+        assert_eq!(parse(def, "9x"), None);
+    }
 
     #[test]
     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {

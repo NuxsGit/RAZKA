@@ -185,7 +185,7 @@ const PACKAGES: &[Package] = &[
     Package {
         id: "fsr",
         title: "AMD FidelityFX 2.4.0",
-        detail: "FSR upscaling and 2× frame generation.",
+        detail: "FSR 4 (RDNA 4) / FSR 3.1 upscaling and 2× frame generation.",
         folder: "fsr",
         source: Source::Files {
             base: "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin",

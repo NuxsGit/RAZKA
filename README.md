@@ -54,11 +54,11 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 ## 🚀 Quick Start
 
 > [!NOTE]
-> Until RAZKA publishes its first tagged pre-release, build directly from source (see [Build from source](#build-from-source)) or use upstream VODKA binaries (`vodka.exe` / `vodka-launcher.exe`).
+> Tagged RAZKA builds are published on the [Releases](../../releases) page (`RAZKA-vX.Y.Z-Setup.exe` installer and `razka-vX.Y.Z-win64.zip` portable archive). To try unreleased work, build directly from source (see [Build from source](#build-from-source)).
 
-- **Per-user installation:** Download the setup executable and `SHA256SUMS.txt` from the release page. Verify the hash with `Get-FileHash -Algorithm SHA256 .\VODKA-Setup.exe` before running it, and install into a dedicated folder.
-- **Portable installation:** Download the win64 ZIP and `SHA256SUMS.txt`, verify the SHA-256 hash, and extract the archive into a writable folder **outside** your game directory.
-- **Portable settings:** Create an empty file named `vodka-portable.txt` next to the launcher executable before first launch to store settings locally. Existing saves and settings stay where they are.
+- **Per-user installation:** Download `RAZKA-vX.Y.Z-Setup.exe` and `SHA256SUMS.txt` from the same release. Verify the hash with `Get-FileHash -Algorithm SHA256 .\RAZKA-vX.Y.Z-Setup.exe` before running it. Upgrading an existing **VODKA** install reuses its folder, settings, saves, runtimes and caches, and migrates shortcuts to `razka-launcher.exe`.
+- **Portable installation:** Download `razka-vX.Y.Z-win64.zip` and `SHA256SUMS.txt`, verify the SHA-256 hash, and extract the archive into a writable folder **outside** your game directory, then run `razka-launcher.exe`. The archive also carries a byte-identical `vodka-launcher.exe` so older installs can self-update; the `vodka-win64.zip` release asset is the same ZIP under its pre-rebrand name.
+- **Portable settings:** Create an empty file named `razka-portable.txt` next to the launcher executable before first launch to store settings locally (the legacy `vodka-portable.txt` marker is still honored). Existing saves and settings stay where they are.
 - **Language:** New installations follow the Windows display language. Choose **Settings → Game & Paths → Launcher Language** to switch languages or return to **System Default** (the game manages its own text and subtitle language separately).
 - **Controllers & DualSense:** With multiple controllers connected, **Auto** checks for duplicate input from remapping software (which can add ~16 ms delay on PlayStation buttons/triggers). If a PlayStation controller does not respond, install **SDL3** under **Runtimes** and select **SDL** under **Settings → Controls → DualSense Controller → PlayStation input**, then restart. Set `LARP_HIDE_PAD_CURSOR=1` if the mouse cursor remains visible while using a controller.
 

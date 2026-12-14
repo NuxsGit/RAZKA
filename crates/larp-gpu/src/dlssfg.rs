@@ -96,8 +96,16 @@ use windows::core::Interface;
 use crate::host::{Host, HostList, transition};
 use crate::object::This;
 
-/// The most frames generated to one of the title's (a 4x rate).
-const MOST_GENERATED: u32 = 3;
+/// The most frames generated to one of the title's (an 8x rate). This is the
+/// layer-wide ceiling: each backend still reports its own real limit through
+/// `offered_by` / `most_now` (FSR SDK interpolates one frame = 2x, XeSS is
+/// capped by Intel, DLSS/MFG reports what Streamline supports), and a request
+/// above the active backend's offer is clamped and surfaced in the status.
+pub const MOST_GENERATED: u32 = 7;
+
+/// Highest present-rate multiplier the layer can plan for (`MOST_GENERATED` + 1
+/// = 8x), exposed so launchers and tests share a single bound.
+pub const MAX_FG_MULTIPLIER: u32 = MOST_GENERATED + 1;
 
 /// The state our input copies are in between the lists that use them.
 const INPUT_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -259,8 +267,18 @@ pub fn offered() -> Result<(Generator, u32), String> {
 /// any thread at any time; taken at the title's next present. What will be
 /// generated: `count` within what [`offered`] says, 0 where it offers none.
 pub fn ask(count: u32) -> u32 {
-    ASKED.store(count.min(MOST_GENERATED), Relaxed);
+    ASKED.store(clamp_generated(count), Relaxed);
     wanted().1
+}
+
+/// Holds a requested generated-frame count to the layer ceiling (`0..=7`, i.e.
+/// off up to 8x). The active backend's own lower limit is applied separately.
+pub const fn clamp_generated(count: u32) -> u32 {
+    if count > MOST_GENERATED {
+        MOST_GENERATED
+    } else {
+        count
+    }
 }
 
 /// Asks for a generator (1 DLSS, 2 FSR, 3 XeSS; `None`: the default, DLSS
@@ -273,14 +291,15 @@ pub fn ask_generator(which: Option<u32>) {
     );
 }
 
-/// Multiplier (`2..=4`) requested via `settings.ini` when `frame_generator = xess`
-/// (`3`) and `frame_generation` is non-zero (`1..=3` generated frames), else `0`.
+/// Multiplier (`2..=8`) requested via `settings.ini` when `frame_generator = xess`
+/// (`3`) and `frame_generation` is non-zero (`1..=7` generated frames), else `0`.
+/// Intel's own cap is applied later by [`crate::xefg`] and reported via `capped`.
 pub(crate) fn asked_xess_multiplier() -> u32 {
     if ASKED_GENERATOR.load(Relaxed) != 3 {
         return 0;
     }
     let generated = ASKED.load(Relaxed);
-    if (1..=3).contains(&generated) {
+    if (1..=MOST_GENERATED).contains(&generated) {
         generated + 1
     } else {
         0
@@ -486,9 +505,10 @@ fn available_dlss() -> Result<u32, String> {
     if CAMERA_SOURCE.get().is_none() {
         return Err(NO_CAMERA_HOOK.to_owned());
     }
-    // The MFG Unlocker generates up to 4x whatever Streamline reports (#198).
+    // The MFG Unlocker generates up to 4x whatever Streamline reports (#198):
+    // keep its own documented 4x ceiling, not the layer-wide 8x request ceiling.
     if crate::streamline::mfg_unlocker_loaded() {
-        return Ok(MOST_GENERATED);
+        return Ok(3);
     }
     // One until Streamline says more ([`DLSS_MOST`]).
     Ok(crate::streamline::dlssg_state().map_or(1, |(_, _, most)| most.clamp(1, MOST_GENERATED)))
@@ -2477,6 +2497,30 @@ mod tests {
         Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status,
         recent_presents,
     };
+
+    #[test]
+    fn generated_frame_requests_clamp_to_the_8x_layer_ceiling() {
+        use super::{MAX_FG_MULTIPLIER, MOST_GENERATED, clamp_generated};
+        assert_eq!(MOST_GENERATED, 7);
+        assert_eq!(MAX_FG_MULTIPLIER, 8);
+        let cases = [
+            (0, 0),
+            (1, 1),
+            (3, 3),
+            (4, 4),
+            (7, 7),
+            (8, 7),
+            (u32::MAX, 7),
+        ];
+        for (asked, expected) in cases {
+            assert_eq!(clamp_generated(asked), expected, "{asked}");
+        }
+        // An 8x request against a 2x backend is surfaced honestly, never hidden.
+        assert_eq!(
+            dlss_status(7, 1, None),
+            "DLSS: taken at the title's next present. 8x requested, cap 2x."
+        );
+    }
 
     #[test]
     fn dlss_status_separates_configured_and_reported_frames() {

@@ -36,6 +36,29 @@ export const CORE_TOKEN_KEYS = ['bg', 'surface', 'fg', 'accent'] as const
 
 export const PALETTE_PRESETS: PalettePreset[] = [
   {
+    id: 'radeon',
+    backendPreset: 'radeon',
+    name: 'Radeon',
+    tagline: 'Dark graphite & crimson',
+    scheme: 'dark',
+    tokens: {
+      bg: '#0b0b0e',
+      'bg-elevated': '#121216',
+      surface: '#19191f',
+      'surface-hover': '#24242c',
+      border: '#2c2c36',
+      'border-strong': '#474754',
+      fg: '#f5f3f4',
+      'fg-muted': '#aaa4a9',
+      'fg-subtle': '#7a747a',
+      accent: '#ff3b47',
+      'accent-fg': '#180306',
+      ok: '#4ade80',
+      warn: '#fbbf24',
+      danger: '#fb7185',
+    },
+  },
+  {
     id: 'ember',
     backendPreset: 'ember',
     name: 'Ember',
@@ -205,7 +228,7 @@ export function detectActivePreset(theme: Theme): PresetId {
   const found = PALETTE_PRESETS.find(
     preset => preset.id !== 'ink' && preset.backendPreset === theme.preset,
   )
-  return found ? found.id : 'ember'
+  return found ? found.id : 'radeon'
 }
 
 export function hasCustomTokenOverrides(theme: Theme): boolean {
@@ -216,7 +239,7 @@ export function hasCustomTokenOverrides(theme: Theme): boolean {
 
 export function buildThemeForPreset(id: PresetId): Theme {
   const preset = getPreset(id)
-  if (id === 'ink') {
+  if (id === 'ink' || id === 'radeon') {
     return {
       preset: preset.backendPreset,
       colors: { ...preset.tokens },
@@ -271,5 +294,5 @@ export function formatCssTokensSnippet(theme: Theme): string {
   const active = getPreset(detectActivePreset(theme))
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* VODKA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* RAZKA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
 }

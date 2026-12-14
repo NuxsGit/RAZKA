@@ -6,12 +6,17 @@ pub(super) struct Package {
     entries: Vec<(PathBuf, Vec<u8>)>,
     launcher: Option<Vec<u8>>,
     vodka: bool,
+    /// Canonical launcher filename in this archive: `razka-launcher.exe` for
+    /// RAZKA releases, or the pre-rebrand `vodka-launcher.exe` when rolling
+    /// back to an older release that only shipped that name.
+    launcher_name: &'static str,
 }
 
 pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Package> {
     let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
     let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut launcher_bytes: Option<Vec<u8>> = None;
+    let mut launcher_name = "razka-launcher.exe";
     let mut installed_vodka_exe = false;
 
     let mut paths = std::collections::HashSet::new();
@@ -53,6 +58,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
         remaining -= bytes.len() as u64;
         if rel == Path::new("vodka.exe")
             || rel == Path::new("larp.exe")
+            || rel == Path::new("razka-launcher.exe")
             || rel == Path::new("vodka-launcher.exe")
         {
             ensure!(
@@ -61,8 +67,17 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
                 rel.display()
             );
         }
-        if rel == Path::new("vodka-launcher.exe") {
+        if rel == Path::new("razka-launcher.exe") {
+            // Preferred regardless of ZIP member order.
             launcher_bytes = Some(bytes);
+            launcher_name = "razka-launcher.exe";
+        } else if rel == Path::new("vodka-launcher.exe") {
+            // Compatibility copy for pre-rebrand launchers (and the only
+            // launcher in older releases): never installed as a second copy.
+            if launcher_bytes.is_none() {
+                launcher_bytes = Some(bytes);
+                launcher_name = "vodka-launcher.exe";
+            }
         } else {
             if rel == Path::new("vodka.exe") {
                 installed_vodka_exe = true;
@@ -80,7 +95,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
     );
     ensure!(
         !installed_vodka_exe || launcher_bytes.is_some(),
-        "Downloaded VODKA release is missing vodka-launcher.exe"
+        "Downloaded RAZKA release is missing razka-launcher.exe / vodka-launcher.exe"
     );
 
     // Replace vodka.exe first so if an external game process holds a lock we abort cleanly
@@ -106,6 +121,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
         entries,
         launcher: launcher_bytes,
         vodka: installed_vodka_exe,
+        launcher_name,
     })
 }
 
@@ -302,7 +318,7 @@ impl<'a> Journal<'a> {
             let path = append_suffix(dest, ".old");
             ensure!(
                 metadata(&path)?.is_none(),
-                "A launcher backup already exists at {}. Close all VODKA windows, wait for the old launcher to exit, then reopen VODKA and retry.",
+                "A launcher backup already exists at {}. Close all RAZKA windows, wait for the old launcher to exit, then reopen RAZKA and retry.",
                 path.display()
             );
             path
@@ -423,7 +439,7 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
     ensure!(
         core.file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("vodka.exe")),
-        "Select the VODKA executable (vodka.exe)"
+        "Select the RAZKA executable (vodka.exe)"
     );
     crate::config::validate_path("larpExe", &core)?;
     let file = base.join("launcher-config.json");
@@ -433,7 +449,7 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
         // to first-run paths, potentially selecting the wrong game saves.
         ensure!(
             !bytes.starts_with(b"\xef\xbb\xbf"),
-            "Older launchers cannot read this configuration. Change and save a launcher setting, reopen VODKA, then retry the rollback."
+            "Older launchers cannot read this configuration. Change and save a launcher setting, reopen RAZKA, then retry the rollback."
         );
         let cfg: Config = serde_json::from_slice(&bytes)
             .with_context(|| format!("Reading {}", file.display()))?;
@@ -450,9 +466,9 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
     };
     ensure!(
         expected.is_absolute() && expected.canonicalize().ok() == Some(core.canonicalize()?),
-        "The VODKA path changed. Reopen the launcher before rolling back."
+        "The RAZKA path changed. Reopen the launcher before rolling back."
     );
-    Ok(core.parent().context("Missing VODKA directory")?.to_owned())
+    Ok(core.parent().context("Missing RAZKA directory")?.to_owned())
 }
 
 pub(super) fn apply(
@@ -477,7 +493,7 @@ pub(super) fn apply(
             let dest = root.join(rel);
             staged.push((stage(&dest, bytes)?, dest, bytes));
         }
-        let canonical = root.join("vodka-launcher.exe");
+        let canonical = root.join(package.launcher_name);
         let mut launchers = Vec::new();
         let mut target = current;
         if let (Some(current), Some(bytes)) = (current, &package.launcher) {
@@ -490,10 +506,33 @@ pub(super) fn apply(
             target = Some(&canonical);
         }
 
+        // VODKA -> RAZKA rename: once a razka-named launcher is installed,
+        // move any leftover pre-rebrand vodka-launcher.exe into the rollback
+        // backup so nobody starts a stale copy. When that legacy file IS the
+        // running exe, the replacement below already renames it to `.old`
+        // (cleaned up by the new process), so it must not be retired here.
+        let legacy_launcher = root.join("vodka-launcher.exe");
+        let legacy_is_running = match current {
+            Some(exe) => match (fs::canonicalize(&legacy_launcher), fs::canonicalize(exe)) {
+                (Ok(legacy), Ok(running)) => legacy == running,
+                _ => exe
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("vodka-launcher.exe")),
+            },
+            None => false,
+        };
+        let retire_legacy = current.is_some()
+            && package.launcher.is_some()
+            && package.launcher_name != "vodka-launcher.exe"
+            && !legacy_is_running;
+
         for (file, dest, bytes) in staged {
             journal.replace(&dest, file, bytes, false)?;
         }
         journal.retire_shaders(root, &package)?;
+        if retire_legacy {
+            journal.retire(&legacy_launcher)?;
+        }
         for (file, dest, bytes, running) in launchers {
             journal.replace(dest, file, bytes, running)?;
         }
@@ -524,6 +563,7 @@ mod tests {
             ],
             launcher: Some(b"new launcher".to_vec()),
             vodka: true,
+            launcher_name: "razka-launcher.exe",
         }
     }
 
@@ -553,7 +593,7 @@ mod tests {
         .unwrap();
         fs::write(&file, &before).unwrap();
         let err = rollback_root(base, &current, &chosen).unwrap_err();
-        assert!(err.to_string().contains("reopen VODKA"));
+        assert!(err.to_string().contains("reopen RAZKA"));
         assert_eq!(fs::read(&file).unwrap(), before);
         let before = &before[3..];
         fs::write(&file, before).unwrap();
@@ -599,7 +639,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let current = root.join("portable.exe");
-        let canonical = root.join("vodka-launcher.exe");
+        let canonical = root.join("razka-launcher.exe");
         let core = root.join("vodka.exe");
         let shaders = root.join("shader-replace");
         fs::write(&current, b"portable").unwrap();
@@ -621,7 +661,7 @@ mod tests {
         let locked = deny_rename(&canonical);
         for _ in 0..2 {
             let err = attempt().unwrap_err();
-            assert!(err.to_string().contains("vodka-launcher.exe"));
+            assert!(err.to_string().contains("razka-launcher.exe"));
             assert_eq!(fs::read(&core).unwrap(), b"original");
             assert_eq!(fs::read(&canonical).unwrap(), b"installed");
             assert_eq!(fs::read(&current).unwrap(), b"portable");
@@ -824,7 +864,7 @@ mod tests {
             assert_eq!(old.exists(), blocked);
             if blocked {
                 assert_eq!(fs::read(&old).unwrap(), b"previous");
-                assert!(error.unwrap_err().to_string().contains("reopen VODKA"));
+                assert!(error.unwrap_err().to_string().contains("reopen RAZKA"));
             }
             for name in original {
                 assert_eq!(fs::read(root.join(name)).unwrap(), name.as_bytes());
@@ -839,10 +879,97 @@ mod tests {
     }
 
     #[test]
-    fn successful_install_preserves_unrelated_shader_and_user_state() {
+    fn unpack_prefers_the_razka_launcher_and_keeps_legacy_archives_working() {
+        use std::io::Write as _;
+        use zip::write::SimpleFileOptions;
+
+        let orders = [
+            ["razka-launcher.exe", "vodka-launcher.exe"],
+            ["vodka-launcher.exe", "razka-launcher.exe"],
+        ];
+        for order in orders {
+            let mut writer = zip::ZipWriter::new(tempfile::tempfile().unwrap());
+            let opts = SimpleFileOptions::default();
+            writer.start_file("vodka.exe", opts).unwrap();
+            writer.write_all(b"CORE").unwrap();
+            for name in order {
+                writer.start_file(name, opts).unwrap();
+                let bytes: &[u8] = if name.starts_with("razka") {
+                    b"RAZKA"
+                } else {
+                    b"LEGACY"
+                };
+                writer.write_all(bytes).unwrap();
+            }
+            let package = unpack(writer.finish().unwrap(), None).unwrap();
+            assert_eq!(package.launcher.as_deref(), Some(b"RAZKA".as_slice()));
+            assert_eq!(package.launcher_name, "razka-launcher.exe");
+            assert_eq!(package.entries.len(), 1, "no second launcher file");
+        }
+
+        let mut writer = zip::ZipWriter::new(tempfile::tempfile().unwrap());
+        let opts = SimpleFileOptions::default();
+        writer.start_file("vodka.exe", opts).unwrap();
+        writer.write_all(b"CORE").unwrap();
+        writer.start_file("vodka-launcher.exe", opts).unwrap();
+        writer.write_all(b"LEGACY").unwrap();
+        let package = unpack(writer.finish().unwrap(), None).unwrap();
+        assert_eq!(package.launcher.as_deref(), Some(b"LEGACY".as_slice()));
+        assert_eq!(package.launcher_name, "vodka-launcher.exe");
+    }
+
+    #[test]
+    fn razka_launcher_replaces_and_cleans_up_the_legacy_vodka_name() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let current = root.join("vodka-launcher.exe");
+        let razka = root.join("razka-launcher.exe");
+        let previous = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000;launcher-config.json";
+        fs::write(&current, previous).unwrap();
+        apply(package(), root, Some(&current), |target| {
+            assert_eq!(target, razka);
+            Ok(())
+        })
+        .unwrap();
+        // The running legacy exe was backed up under its own name and the new
+        // canonical RAZKA launcher was installed beside it.
+        assert_eq!(fs::read(&razka).unwrap(), b"new launcher");
+        let backup = append_suffix(&current, ".old");
+        assert_eq!(fs::read(&backup).unwrap(), previous);
+        // Startup cleanup removes the legacy-named backup, then the identical
+        // duplicate legacy launcher left by the transition write.
+        cleanup_backup(&backup);
+        assert!(!backup.exists());
+        cleanup_duplicate_launcher(&razka, &current);
+        assert!(!current.exists());
+        assert_eq!(fs::read(&razka).unwrap(), b"new launcher");
+        // A different binary under the legacy name is never deleted.
+        fs::write(&current, b"someone else's launcher").unwrap();
+        cleanup_duplicate_launcher(&razka, &current);
+        assert_eq!(fs::read(&current).unwrap(), b"someone else's launcher");
+    }
+
+    #[test]
+    fn razka_install_retires_a_stale_legacy_launcher_and_restores_it_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let current = root.join("razka-launcher.exe");
+        let legacy = root.join("vodka-launcher.exe");
+        fs::write(&current, b"current").unwrap();
+        fs::write(&legacy, b"stale").unwrap();
+        apply(package(), root, Some(&current), |_| bail!("stop")).unwrap_err();
+        assert_eq!(fs::read(&legacy).unwrap(), b"stale");
+        assert_eq!(fs::read(&current).unwrap(), b"current");
+        apply(package(), root, Some(&current), |_| Ok(())).unwrap();
+        assert!(!legacy.exists(), "stale legacy launcher must be retired");
+        assert_eq!(fs::read(&current).unwrap(), b"new launcher");
+    }
+
+    #[test]
+    fn successful_install_preserves_unrelated_shader_and_user_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let current = root.join("razka-launcher.exe");
         fs::write(&current, b"old launcher").unwrap();
         let custom = [
             "shader-replace/1111222233334444.pixel.dxil",
@@ -893,12 +1020,13 @@ mod tests {
         let root = dir.path();
         let current = root.join("vodka-launcher.exe");
         let core = root.join("vodka.exe");
+        let expected = root.join(package.launcher_name);
         fs::write(&current, b"previous launcher").unwrap();
         fs::write(&core, b"previous runtime").unwrap();
         let config = root.join("launcher-config.json");
         fs::write(&config, b"preserve me").unwrap();
         apply(package, root, Some(&current), |target| {
-            ensure!(target == current, "Wrong restart path");
+            ensure!(target == expected, "Wrong restart path");
             history::verify_pair(&tag, &fs::read(&core)?, &fs::read(target)?)
         })
         .unwrap();
