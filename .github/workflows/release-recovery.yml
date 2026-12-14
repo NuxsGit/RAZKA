@@ -1,0 +1,150 @@
+# TEMPORARY workflow (branch-only, manual dispatch): recover a release whose
+# binaries were built & SLSA-attested by Release Stable but whose notes step
+# failed, and capture the real Windows PowerShell 5.1 error as a PR comment.
+# Removed once release-stable.yml is fixed with the proven root cause.
+name: Release recovery (temporary)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run id holding the attested RAZKA-<tag>-win64 artifact
+        required: true
+        type: string
+      tag:
+        description: Existing release tag (e.g. v0.26.1)
+        required: true
+        type: string
+      pr:
+        description: PR number to post the diagnostic report to
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  recover:
+    name: Diagnose notes step & publish ${{ inputs.tag }} from run ${{ inputs.run_id }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout the exact release tag (CHANGELOG.md source)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the exact notes script from the working branch (UTF-8 no BOM, like the runner)
+        run: |
+          git fetch --no-tags origin arena/323a591e-razka
+          $text = (& git show FETCH_HEAD:scripts/diag-notes.ps1) -join "`n"
+          [IO.File]::WriteAllText((Join-Path $PWD 'diag-notes.ps1'), $text + "`n", [Text.UTF8Encoding]::new($false))
+
+      - name: Download the attested release files from the build run
+        run: |
+          gh run download "${{ inputs.run_id }}" --name "RAZKA-${{ inputs.tag }}-win64" --dir dist
+          Get-ChildItem -LiteralPath dist | Format-Table Name, Length
+
+      - name: Verify SLSA provenance of the downloaded files before publishing
+        env:
+          ZIP_NAME: razka-${{ inputs.tag }}-win64.zip
+          SETUP_NAME: RAZKA-${{ inputs.tag }}-Setup.exe
+        run: |
+          gh attestation verify "dist/$env:ZIP_NAME" --repo ${{ github.repository }}
+          gh attestation verify "dist/$env:SETUP_NAME" --repo ${{ github.repository }}
+
+      - name: Run the real notes script under Windows PowerShell 5.1 & post full report
+        id: diag
+        continue-on-error: true
+        env:
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+          TAG: ${{ inputs.tag }}
+          IS_PRE: 'false'
+          ZIP_NAME: razka-${{ inputs.tag }}-win64.zip
+          SETUP_NAME: RAZKA-${{ inputs.tag }}-Setup.exe
+          PR: ${{ inputs.pr }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $env:SHA = (& git rev-parse HEAD).Trim()
+          $env:GITHUB_OUTPUT = Join-Path $PWD 'diag-output.txt'
+          $env:GITHUB_STEP_SUMMARY = Join-Path $PWD 'diag-summary.md'
+          [IO.File]::WriteAllText($env:GITHUB_OUTPUT, '')
+          [IO.File]::WriteAllText($env:GITHUB_STEP_SUMMARY, '')
+
+          $probe = @(
+            '$ErrorActionPreference = ''Stop'''
+            '$lines = @(Get-Content -LiteralPath ''dist/SHA256SUMS.txt'')'
+            'Write-Output ("LINE_COUNT=" + $lines.Count)'
+            '$i = 0'
+            'foreach ($l in $lines) {'
+            '  $i++'
+            '  $ok = $l -match ''^([0-9a-f]{64})  (.+)$'''
+            '  $bytes = ([Text.Encoding]::ASCII.GetBytes($l) | ForEach-Object { $_.ToString("x2") }) -join " "'
+            '  Write-Output ("LINE ${i}: len=" + $l.Length + " match=" + $ok + " value=[" + $l + "]")'
+            '  if (-not $ok) { Write-Output ("HEX ${i}: " + $bytes) }'
+            '}'
+          ) -join "`n"
+          [IO.File]::WriteAllText((Join-Path $PWD 'probe.ps1'), $probe + "`n", [Text.Encoding]::ASCII)
+          $probeOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File probe.ps1 2>&1 | Out-String).Trim()
+
+          $notesOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File diag-notes.ps1 2>&1 | Out-String).Trim()
+          $notesExit = $LASTEXITCODE
+          $bodyExists = Test-Path -LiteralPath 'dist/release-body.md'
+          $fence = [string]::new([char]96, 3)
+          $rep = @(
+            "### Release notes diagnostic — $env:TAG (run ${{ inputs.run_id }})"
+            ""
+            "- **Windows PowerShell 5.1 exit code:** ``$notesExit``"
+            "- **release-body.md produced under 5.1:** ``$bodyExists``"
+            ""
+            "#### SHA256SUMS.txt probe under PS 5.1"
+            "$fence" + "text"
+            $probeOut
+            $fence
+            ""
+            "#### Full stdout/stderr of the real notes script under PS 5.1"
+            "$fence" + "text"
+            $(if ($notesOut) { $notesOut } else { '(no output)' })
+            $fence
+          )
+          [IO.File]::WriteAllLines((Join-Path $PWD 'report.md'), [string[]]$rep, [Text.UTF8Encoding]::new($false))
+          gh pr comment "$env:PR" --repo ${{ github.repository }} --body-file report.md
+          Write-Host "::notice::PS5.1 notes exit=$notesExit body-exists=$bodyExists (full report posted to PR #$env:PR)"
+
+      - name: Compose release notes under pwsh 7 & publish the GitHub Release
+        env:
+          REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+          TAG: ${{ inputs.tag }}
+          IS_PRE: 'false'
+          ZIP_NAME: razka-${{ inputs.tag }}-win64.zip
+          SETUP_NAME: RAZKA-${{ inputs.tag }}-Setup.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:SHA = (& git rev-parse HEAD).Trim()
+          $env:GITHUB_OUTPUT = Join-Path $PWD 'publish-output.txt'
+          $env:GITHUB_STEP_SUMMARY = Join-Path $PWD 'publish-summary.md'
+          [IO.File]::WriteAllText($env:GITHUB_OUTPUT, '')
+          [IO.File]::WriteAllText($env:GITHUB_STEP_SUMMARY, '')
+          Remove-Item -LiteralPath 'dist/release-body.md' -ErrorAction SilentlyContinue
+          . ./diag-notes.ps1
+          if (-not (Test-Path -LiteralPath 'dist/release-body.md')) { throw 'pwsh 7 did not produce release-body.md either.' }
+          $existing = & gh release view "$env:TAG" --repo ${{ github.repository }} --json id 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            gh release edit "$env:TAG" --repo ${{ github.repository }} --title "RAZKA $env:TAG" --notes-file dist/release-body.md --latest
+            gh release upload "$env:TAG" --repo ${{ github.repository }} --clobber "dist/$env:ZIP_NAME" "dist/$env:SETUP_NAME" dist/SHA256SUMS.txt
+          } else {
+            gh release create "$env:TAG" --repo ${{ github.repository }} --title "RAZKA $env:TAG" --notes-file dist/release-body.md --latest --verify-tag "dist/$env:ZIP_NAME" "dist/$env:SETUP_NAME" dist/SHA256SUMS.txt
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'gh release publish failed.' }
+          gh release view "$env:TAG" --repo ${{ github.repository }} --json url,isLatest,assets
