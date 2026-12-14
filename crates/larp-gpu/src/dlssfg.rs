@@ -2503,7 +2503,15 @@ mod tests {
         use super::{MAX_FG_MULTIPLIER, MOST_GENERATED, clamp_generated};
         assert_eq!(MOST_GENERATED, 7);
         assert_eq!(MAX_FG_MULTIPLIER, 8);
-        let cases = [(0, 0), (1, 1), (3, 3), (4, 4), (7, 7), (8, 7), (u32::MAX, 7)];
+        let cases = [
+            (0, 0),
+            (1, 1),
+            (3, 3),
+            (4, 4),
+            (7, 7),
+            (8, 7),
+            (u32::MAX, 7),
+        ];
         for (asked, expected) in cases {
             assert_eq!(clamp_generated(asked), expected, "{asked}");
         }
