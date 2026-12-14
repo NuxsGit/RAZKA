@@ -224,7 +224,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
             if metadata.is_dir() {
                 ensure!(
                     Some(entry.file_name().as_os_str()) != staging_name,
-                    "Choose a save folder separate from the current VODKA saves."
+                    "Choose a save folder separate from the current RAZKA saves."
                 );
                 pending.push((entry.path(), target));
             } else {
@@ -255,7 +255,7 @@ fn validate_save_destination(source: &Path, data_dir: &Path) -> Result<PathBuf> 
     if fs::canonicalize(parent)?.starts_with(&from)
         || (to.try_exists()? && from.starts_with(fs::canonicalize(&to)?))
     {
-        bail!("Choose a save folder separate from the current VODKA saves.");
+        bail!("Choose a save folder separate from the current RAZKA saves.");
     }
     Ok(from)
 }
@@ -288,7 +288,7 @@ pub(crate) fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
     let backup = install_staged_saves(&staged, &title)?;
     let note = backup.map_or_else(String::new, |path| {
         format!(
-            " Your previous VODKA saves were kept in {}.",
+            " Your previous RAZKA saves were kept in {}.",
             path.display()
         )
     });

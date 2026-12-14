@@ -268,7 +268,7 @@ function requiredMessages() {
     "Installing verified files",
     "Another launcher operation is in progress",
     "Stop the current operation before importing saves.",
-    "Choose a save folder separate from the current VODKA saves.",
+    "Choose a save folder separate from the current RAZKA saves.",
     "Backup already exists. Please retry the import.",
     "AMD shader compiler crashed (0xC0000005). Update your Radeon driver. If it happens again, share launcher.log.",
     "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.",
@@ -288,7 +288,7 @@ function requiredMessages() {
   const finished = completion.match(/format!\("([^"]+)", kind\.label\(\)\)/)[1]
   const kindLabels = processSource.match(/fn label\(self\).*?match self \{([^}]+)}/s)[1]
   for (const [, label] of kindLabels.matchAll(/Self::\w+ => "([^"]+)"/g)) required.add(finished.replace('{}', label))
-  const brands = /^(?:Xbox|PlayStation|DLSS|XeSS|FSR|RCAS|CAS|NVIDIA Reflex|VODKA|HDR10|Series [XS]|USB|LS\+RS|[LR][SBT]|[A-Z]|MB|GB|MiB|GiB|vodka\.exe)$/
+  const brands = /^(?:Xbox|PlayStation|DLSS|XeSS|FSR|RCAS|CAS|NVIDIA Reflex|VODKA|RAZKA|HDR10|Series [XS]|USB|LS\+RS|[LR][SBT]|[A-Z]|MB|GB|MiB|GiB|vodka\.exe)$/
   return [...required].filter(key => /[a-z]/i.test(key) && !brands.test(key))
 }
 
@@ -448,8 +448,12 @@ test('save import results and option changes render localized, escaped labels', 
     const imported = t('Imported {0} save files.', '3')
     for (const [raw, expected] of [
       ['Imported 3 save files.', imported],
-      ['Imported 3 save files. Your previous VODKA saves were kept in ' + path + '.',
-        imported + t(' Your previous VODKA saves were kept in {0}.', path)],
+      // Both the legacy VODKA wording and the current RAZKA wording map to
+      // the same localized RAZKA sentence.
+      ...['VODKA', 'RAZKA'].map(brand => [
+        'Imported 3 save files. Your previous ' + brand + ' saves were kept in ' + path + '.',
+        imported + t(' Your previous RAZKA saves were kept in {0}.', path),
+      ]),
       ['No story saves in ' + path, t('No story saves in {0}', path)],
       ['Unusable save containers: Player, SARC0000. Choose another backup.',
         t('Unusable save containers: {0}. Choose another backup.', 'Player, SARC0000')],

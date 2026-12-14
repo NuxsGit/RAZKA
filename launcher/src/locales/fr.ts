@@ -1,6 +1,33 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  // RAZKA — rebrand
+  "Set up RAZKA": "Configurer RAZKA",
+  "RAZKA version": "Version de RAZKA",
+  "Bring your story saves over. Your current RAZKA saves are backed up first, never deleted.": "Importez vos sauvegardes de l’histoire. Vos sauvegardes RAZKA actuelles sont d’abord sauvegardées, jamais supprimées.",
+  "RAZKA v{0} is available — click to install": "RAZKA v{0} est disponible — cliquez pour l’installer",
+  "RAZKA v{0} — check for updates (GitHub, mirror git.gtahub.st)": "RAZKA v{0} — rechercher des mises à jour (GitHub, miroir git.gtahub.st)",
+  "RAZKA v{0} is available": "RAZKA v{0} est disponible",
+  "RAZKA v{0} is up to date.": "RAZKA v{0} est à jour.",
+  "Install RAZKA v{0}?": "Installer RAZKA v{0} ?",
+  "This replaces RAZKA and its launcher. Your game and saves stay in place. Older versions may ignore newer settings.": "RAZKA et son lanceur seront remplacés. Le jeu et vos sauvegardes resteront en place. Les anciennes versions peuvent ignorer les réglages récents.",
+  "Stop RAZKA before installing an update.": "Arrêtez RAZKA avant d’installer une mise à jour.",
+  "Join the RAZKA server on Fluxer": "Rejoindre le serveur RAZKA sur Fluxer",
+  "RAZKA community": "Communauté RAZKA",
+  "Support RAZKA on Ko-fi": "Soutenir RAZKA sur Ko-fi",
+  "Support RAZKA": "Soutenir RAZKA",
+  "RAZKA update": "Mise à jour de RAZKA",
+  "RAZKA Core (vodka.exe)": "Cœur RAZKA (vodka.exe)",
+  "{0} running: it can swap triggers and bumpers or send each button twice. Close it while playing (RAZKA reads Xbox, PlayStation and most pads directly).": "{0} en cours : il peut inverser gâchettes et boutons supérieurs ou envoyer chaque bouton deux fois. Fermez-le pendant que vous jouez (RAZKA lit directement les manettes Xbox, PlayStation et la plupart des autres).",
+  "Downloading RAZKA v{0}…": "Téléchargement de RAZKA v{0}…",
+  "Installing RAZKA v{0}…": "Installation de RAZKA v{0}…",
+  "Updated to v{0} — restarting RAZKA…": "Mis à jour vers la v{0} — redémarrage de RAZKA…",
+  "Found {0} unrecognized extra file(s) in shader-replace. Clean them so only RAZKA's shipped shaders remain.": "Fichiers supplémentaires inconnus dans shader-replace : {0}. Supprimez-les pour ne garder que les shaders fournis avec RAZKA.",
+  "Clean ({0} RAZKA shader files, no foreign shader packs).": "Seuls les shaders de RAZKA sont présents ({0} fichiers). Aucun pack externe.",
+  " Your previous RAZKA saves were kept in {0}.": " Vos anciennes sauvegardes RAZKA ont été conservées dans {0}.",
+  "Open razka-launcher.exe in {0} to use the converted portable installation.": "Ouvrez razka-launcher.exe dans {0} pour utiliser l’installation portable convertie.",
+  "Choose a save folder separate from the current RAZKA saves.": "Choisissez un dossier de sauvegardes distinct de celui qu’utilise actuellement RAZKA.",
+  "Dark graphite & crimson": "Graphite sombre et cramoisi",
   // RAZKA — Radeon Control Center & RDNA 4
   "Radeon": "Radeon",
   "Radeon GPU": "GPU Radeon",

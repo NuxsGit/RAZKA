@@ -177,10 +177,11 @@ jobs:
       - name: Build release (portable ZIP + NSIS installer, x86-64-v3, fat LTO)
         run: .\scripts\build-release.ps1
 
-      # build-release.ps1 writes dist\vodka-win64.zip, dist\VODKA-Setup.exe and
-      # dist\SHA256SUMS.txt (internal binary names vodka.exe / vodka-launcher.exe
-      # are kept for updater & VODKA->RAZKA migration compatibility). Only the
-      # public artifact names are rebranded here, then checksums are regenerated.
+      # build-release.ps1 writes dist\vodka-win64.zip, dist\RAZKA-Setup.exe and
+      # dist\SHA256SUMS.txt. The launcher ships as razka-launcher.exe (plus a
+      # vodka-launcher.exe compatibility copy so older installs can self-update)
+      # and vodka.exe keeps its name for driver profiles and VODKA migration.
+      # Public artifact names are branded here, then checksums are regenerated.
       - name: Rebrand artifacts to RAZKA & write SHA256SUMS.txt
         id: pkg
         env:
@@ -195,27 +196,34 @@ jobs:
           # Forward slashes for the npm glob in attest-build-provenance / gh-release.
           $zip = "dist/$($env:ZIP_NAME)"
           $setup = "dist/$($env:SETUP_NAME)"
-          Move-Item -LiteralPath 'dist\vodka-win64.zip' -Destination $zip -Force
-          Move-Item -LiteralPath 'dist\VODKA-Setup.exe' -Destination $setup -Force
-          foreach ($f in @($zip, $setup)) {
+          $legacyZip = 'dist/vodka-win64.zip'
+          # Copy (not move) the portable ZIP: launchers older than the RAZKA
+          # rename look for an asset literally named vodka-win64.zip and its
+          # SHA256SUMS.txt entry, so the release publishes both names with the
+          # same bytes. New launchers prefer the branded asset.
+          Copy-Item -LiteralPath $legacyZip -Destination $zip -Force
+          Move-Item -LiteralPath 'dist\RAZKA-Setup.exe' -Destination $setup -Force
+          foreach ($f in @($zip, $legacyZip, $setup)) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf) -or (Get-Item -LiteralPath $f).Length -lt 1MB) {
               throw "Release artifact '$f' is missing or unexpectedly small."
             }
           }
-          $sums = foreach ($name in @($env:ZIP_NAME, $env:SETUP_NAME)) {
+          $sums = foreach ($name in @($env:ZIP_NAME, 'vodka-win64.zip', $env:SETUP_NAME)) {
             $h = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name").Hash.ToLowerInvariant()
             "$h  $name"
           }
           [IO.File]::WriteAllLines((Join-Path (Resolve-Path 'dist') 'SHA256SUMS.txt'), [string[]]$sums, [Text.Encoding]::ASCII)
           Set-Output 'zip' $zip
+          Set-Output 'legacy_zip' $legacyZip
           Set-Output 'setup' $setup
           Set-Output 'sums' 'dist/SHA256SUMS.txt'
 
-      - name: Attest build provenance for all 3 release files (SLSA / Sigstore)
+      - name: Attest build provenance for all 4 release files (SLSA / Sigstore)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.legacy_zip }}
             ${{ steps.pkg.outputs.setup }}
             ${{ steps.pkg.outputs.sums }}
 
@@ -264,7 +272,7 @@ jobs:
           $rows = foreach ($line in (Get-Content -LiteralPath 'dist/SHA256SUMS.txt')) {
             if ($line -match '^([0-9a-f]{64})  (.+)$') { "| ``$($Matches[2])`` | ``$($Matches[1])`` |" }
           }
-          if (@($rows).Count -ne 2) { throw 'Unexpected SHA256SUMS.txt content.' }
+          if (@($rows).Count -ne 3) { throw 'Unexpected SHA256SUMS.txt content.' }
           $table = $rows -join "`n"
           if ($env:IS_PRE -eq 'true') {
             $channel = '**Prerelease** — for testers; not marked as the latest stable release.'
@@ -311,7 +319,8 @@ jobs:
             ''
             '## Downloads'
             "- **Installer (per-user, no admin):** ``$($env:SETUP_NAME)``"
-            "- **Portable:** ``$($env:ZIP_NAME)`` — unzip and run ``vodka-launcher.exe`` (RAZKA launcher; internal binary names are kept for updater & VODKA migration compatibility)."
+            "- **Portable:** ``$($env:ZIP_NAME)`` — unzip and run ``razka-launcher.exe`` (a ``vodka-launcher.exe`` compatibility copy is included so older installs can self-update; ``vodka.exe`` keeps its name for driver profiles and VODKA migration)."
+            "- **Updater compatibility alias:** ``vodka-win64.zip`` is a byte-identical copy of the portable ZIP, published so launchers from before the RAZKA rename can still find and verify their update."
             '- `SHA256SUMS.txt` — checksums of both artifacts.'
             ''
             '### SHA-256'
@@ -357,5 +366,6 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             ${{ steps.pkg.outputs.zip }}
+            ${{ steps.pkg.outputs.legacy_zip }}
             ${{ steps.pkg.outputs.setup }}
             ${{ steps.pkg.outputs.sums }}

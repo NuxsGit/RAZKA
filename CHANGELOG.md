@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### RAZKA rebrand & Radeon identity
+- Rebranded the launcher, Windows installer (`RAZKA-Setup.exe`, `razka-setup.nsi`), portable
+  launcher (`razka-launcher.exe`), Linux helper messages, documentation and application icon from
+  VODKA to RAZKA. The runtime stays `vodka.exe` and the binary build markers are unchanged so
+  driver profiles, updater pairing and VODKA migration keep working.
+- New **Radeon** theme (dark graphite & crimson) as the default for fresh installs, shared by the
+  launcher and the in-game F9/F10 overlays; existing saved themes are preserved.
+- AMD Radeon GPUs now pass the PC setup GPU check instead of reporting an NVIDIA-only error.
+- All 12 launcher locales carry the renamed RAZKA strings.
+
+### Updater, installer & settings migration
+- Updates install `razka-launcher.exe` and retire the superseded `vodka-launcher.exe`; the portable
+  ZIP ships both names with identical bytes so pre-rebrand launchers (and rollbacks) can still
+  update. Startup cleanup removes the legacy-named `.old` backup and the identical duplicate.
+- The updater accepts both the branded `razka-vX.Y.Z-win64.zip` release asset and the legacy
+  `vodka-win64.zip` alias, verifying SHA-256 against the exact downloaded asset name. This also
+  restores GitHub rollback to `v0.26.1`, which only published the branded ZIP. Stable releases now
+  publish both ZIP names and list all three artifacts in `SHA256SUMS.txt`.
+- The NSIS installer upgrades an existing VODKA installation in place (reusing its folder, data,
+  runtimes and caches), excludes the duplicate legacy launcher, and migrates shortcuts and the
+  Add/Remove Programs entry.
+- The Tauri identifier moves to `app.skuza.razka`; the previous `app.skuza.vodka` configuration and
+  WebView2 profile are adopted once without overwriting existing RAZKA settings, and the
+  `vodka.uiScale` UI-zoom preference migrates to `razka.uiScale`.
+
+### AMD Radeon (RDNA 4)
+- RDNA 4 device-ID detection (`gfx1200` / `gfx1201`), Radeon Control Center tab with live
+  telemetry, Radeon-tuned launch presets (no NVIDIA Reflex) and an x8 frame-generation layer cap
+  while each backend keeps its real limit.
+
 ## 0.26.1 - First RAZKA release (RDNA 4 foundations, exact FPS telemetry and attested builds)
 
 First public RAZKA release, built on the VODKA `0.7.0` codebase (GPL-3.0-or-later). Ships the

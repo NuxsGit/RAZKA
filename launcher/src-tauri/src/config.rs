@@ -166,7 +166,7 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            preset: "ember".into(),
+            preset: "radeon".into(),
             colors: Default::default(),
         }
     }
@@ -446,7 +446,10 @@ impl Config {
         if !SUPPORTED_GAME_LANGUAGES.contains(&launch.game_language.as_str()) {
             launch.game_language = "auto".into();
         }
-        if !matches!(next.theme.preset.as_str(), "ember" | "obsidian" | "paper" | "zinc" | "chalk") {
+        if !matches!(
+            next.theme.preset.as_str(),
+            "radeon" | "ember" | "obsidian" | "paper" | "zinc" | "chalk"
+        ) {
             next.theme.preset = self.theme.preset.clone();
         }
         next.theme.colors.retain(|key, value| {
@@ -554,7 +557,7 @@ impl Config {
         ensure!(
             matches!(
                 self.theme.preset.as_str(),
-                "ember" | "obsidian" | "paper" | "zinc" | "chalk"
+                "radeon" | "ember" | "obsidian" | "paper" | "zinc" | "chalk"
             ),
             "Unknown theme"
         );
@@ -627,7 +630,8 @@ pub fn is_launcher_exe(path: &Path) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| {
-            n.eq_ignore_ascii_case("vodka-launcher.exe")
+            n.eq_ignore_ascii_case("razka-launcher.exe")
+                || n.eq_ignore_ascii_case("vodka-launcher.exe")
                 || n.eq_ignore_ascii_case("larp-launcher.exe")
         });
     if by_name {
@@ -653,11 +657,11 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-                "Select the VODKA executable (vodka.exe)"
+                "Select the RAZKA executable (vodka.exe)"
             );
             ensure!(
                 !is_launcher_exe(path),
-                "That is the launcher itself (vodka-launcher.exe). Select vodka.exe instead."
+                "That is the launcher itself (razka-launcher.exe). Select vodka.exe instead."
             );
         }
         "dataDir" => {

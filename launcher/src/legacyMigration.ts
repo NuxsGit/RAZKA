@@ -288,7 +288,7 @@ export function renderLegacyReport(
       <p>${tx('Keybinds, mouse sensitivity, FOV and post-processing were left unchanged.')}</p>
       ${report.adjustments.some(change => change.startsWith('rt_mode:')) ? `<p>${tx('Note: hybrid_quarter was written to settings.ini as requested, but current runtime support is still pending.')}</p>` : ''}
     </section>` : ''}
-    ${report.replacedLauncher ? `<p class="legacy-replaced-note">${tx('Open vodka-launcher.exe in {0} to use the converted portable installation.', report.installDir)}</p>` : ''}
+    ${report.replacedLauncher ? `<p class="legacy-replaced-note">${tx('Open razka-launcher.exe in {0} to use the converted portable installation.', report.installDir)}</p>` : ''}
     ${report.warnings.length ? `<details class="legacy-warnings" open><summary>${tx('Notes ({0})', report.warnings.length)}</summary>
       <ul>${report.warnings.map(warning => `<li>${esc(backendText(warning))}</li>`).join('')}</ul></details>` : ''}
     ${reloading ? `<p class="legacy-reload" role="status"><span class="legacy-spinner"></span>${tx('Reloading launcher settings, paths, mods and PC Setup…')}</p>`

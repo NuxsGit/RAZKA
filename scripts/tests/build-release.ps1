@@ -65,10 +65,10 @@ try {
         ForEach-Object { $_.FullName.Substring($fixture.Length).Replace('\', '/') }
     Set-FixtureFile '.git/info/exclude' (($baseline + '/dist/') -join "`n")
     foreach ($i in 1..7) { Set-FixtureFile "launcher/src-tauri/icons/icon-$i.png" 'draft' }
-    Set-FixtureFile 'dist/VODKA-Setup.exe' 'old installer'
+    Set-FixtureFile 'dist/RAZKA-Setup.exe' 'old installer'
     Set-FixtureFile 'dist/vodka-win64.zip' 'old zip'
     Set-FixtureFile 'dist/vodka-win64/README.md' 'old folder'
-    $setup = Join-Path $fixture 'dist\VODKA-Setup.exe'
+    $setup = Join-Path $fixture 'dist\RAZKA-Setup.exe'
     $zip = Join-Path $fixture 'dist\vodka-win64.zip'
     # A missing installer tool must be diagnosed before checking an absent
     # binary, even in a checkout whose name contains wildcard characters.
@@ -87,7 +87,7 @@ try {
     }
 
     $handle = [IO.File]::Open($setup, 'Open', 'Read', 'None')
-    try { Assert-PackageFailure 'VODKA-Setup\.exe' } finally { $handle.Dispose() }
+    try { Assert-PackageFailure 'RAZKA-Setup\.exe' } finally { $handle.Dispose() }
     if ([IO.File]::ReadAllText($zip) -ne 'old zip') { throw 'Published zip with locked installer.' }
     if ([IO.File]::ReadAllText((Join-Path $fixture 'dist\vodka-win64\README.md')) -ne 'old folder') {
         throw 'Did not restore the previous folder with locked installer.'
@@ -123,6 +123,18 @@ try {
     if ($sums -ne "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-win64.zip") { throw 'Incorrect sums.' }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
+        # Portable ZIP ships the RAZKA launcher plus a byte-identical
+        # vodka-launcher.exe so pre-rebrand installs can self-update.
+        $payload = @{}
+        foreach ($name in 'razka-launcher.exe', 'vodka-launcher.exe', 'vodka.exe') {
+            $entry = $archive.GetEntry($name)
+            if ($null -eq $entry) { throw "ZIP is missing $name." }
+            $r = [IO.StreamReader]::new($entry.Open())
+            try { $payload[$name] = $r.ReadToEnd() } finally { $r.Dispose() }
+        }
+        if ($payload['razka-launcher.exe'] -ne $id -or $payload['vodka-launcher.exe'] -ne $id) {
+            throw 'The razka and vodka launcher copies must be byte-identical.'
+        }
         $scripts = @($archive.Entries.FullName -like 'linux/*')
         if (Compare-Object $linux $scripts) { throw "Unexpected Linux files: $scripts" }
         $shaders = @($archive.Entries.FullName -like 'shader-replace/*')

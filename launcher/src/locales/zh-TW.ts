@@ -1,6 +1,33 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  // RAZKA — rebrand
+  "Set up RAZKA": "設定 RAZKA",
+  "RAZKA version": "RAZKA 版本",
+  "Bring your story saves over. Your current RAZKA saves are backed up first, never deleted.": "可匯入劇情存檔。現有 RAZKA 存檔會先備份，不會刪除。",
+  "RAZKA v{0} is available — click to install": "RAZKA v{0} 已釋出，點選安裝",
+  "RAZKA v{0} — check for updates (GitHub, mirror git.gtahub.st)": "RAZKA v{0} · 檢查更新（GitHub 或 git.gtahub.st 鏡像站）",
+  "RAZKA v{0} is available": "RAZKA v{0} 已釋出",
+  "RAZKA v{0} is up to date.": "RAZKA v{0} 已是最新版本。",
+  "Install RAZKA v{0}?": "要安裝 RAZKA v{0} 嗎？",
+  "This replaces RAZKA and its launcher. Your game and saves stay in place. Older versions may ignore newer settings.": "這會替換 RAZKA 和啟動器。遊戲和存檔會保留在原處。舊版本可能會忽略新設定。",
+  "Stop RAZKA before installing an update.": "請先停止 RAZKA，再安裝更新。",
+  "Join the RAZKA server on Fluxer": "加入 Fluxer 上的 RAZKA 伺服器",
+  "RAZKA community": "RAZKA 社群",
+  "Support RAZKA on Ko-fi": "在 Ko-fi 上支持 RAZKA",
+  "Support RAZKA": "支持 RAZKA",
+  "RAZKA update": "RAZKA 更新",
+  "RAZKA Core (vodka.exe)": "RAZKA 核心（vodka.exe）",
+  "{0} running: it can swap triggers and bumpers or send each button twice. Close it while playing (RAZKA reads Xbox, PlayStation and most pads directly).": "{0} 正在執行，可能會交換扳機鍵與肩鍵，或重複傳送按鍵。遊玩時請關閉它（RAZKA 原生支援 Xbox、PlayStation 和多數手把）。",
+  "Downloading RAZKA v{0}…": "正在下載 RAZKA v{0}…",
+  "Installing RAZKA v{0}…": "正在安裝 RAZKA v{0}…",
+  "Updated to v{0} — restarting RAZKA…": "已更新至 v{0}，正在重新啟動 RAZKA…",
+  "Found {0} unrecognized extra file(s) in shader-replace. Clean them so only RAZKA's shipped shaders remain.": "在 shader-replace 中發現 {0} 個無法辨識的額外檔案。請清除這些檔案，只保留 RAZKA 內附的著色器。",
+  "Clean ({0} RAZKA shader files, no foreign shader packs).": "檢查通過，共有 {0} 個 RAZKA 著色器檔案，未發現其他著色器套件。",
+  " Your previous RAZKA saves were kept in {0}.": " 之前的 RAZKA 存檔已保留在 {0}。",
+  "Open razka-launcher.exe in {0} to use the converted portable installation.": "開啟 {0} 中的 razka-launcher.exe 以使用轉換後的可攜式安裝。",
+  "Choose a save folder separate from the current RAZKA saves.": "請選擇與目前 RAZKA 存檔資料夾相互獨立的存檔資料夾。",
+  "Dark graphite & crimson": "深石墨與緋紅",
   // RAZKA — Radeon Control Center & RDNA 4
   "Radeon": "Radeon",
   "Radeon GPU": "Radeon 顯示卡",

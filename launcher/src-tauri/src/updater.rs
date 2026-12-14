@@ -212,6 +212,29 @@ pub fn is_newer(current: &str, latest: &str) -> bool {
     }
 }
 
+/// Portable ZIP asset name for a release download URL. Accepts the branded
+/// `razka-<tag>-win64.zip` published since the RAZKA rebrand and the legacy
+/// `vodka-win64.zip` alias, and nothing else: the SHA-256 entry is looked up
+/// under this exact name.
+fn release_asset_name(asset_url: &str) -> Result<&str> {
+    let name = asset_url
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .context("Release is missing its portable ZIP asset")?;
+    if name == ASSET_NAME {
+        return Ok(name);
+    }
+    if let Some(tag) = name
+        .strip_prefix("razka-")
+        .and_then(|rest| rest.strip_suffix("-win64.zip"))
+        && history::stable(tag).is_some()
+    {
+        return Ok(name);
+    }
+    bail!("Unexpected release asset name {name}")
+}
+
 fn parse_checksum(contents: &str, filename: &str) -> Option<String> {
     for line in contents.lines() {
         let trimmed = line.trim();
@@ -255,7 +278,7 @@ fn http_client(timeout: Duration) -> Result<Client> {
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(timeout)
-        .user_agent(format!("VODKA-Launcher/{CURRENT_VERSION}"))
+        .user_agent(format!("RAZKA-Launcher/{CURRENT_VERSION}"))
         .build()
         .context("Creating HTTP client for updater")
 }
@@ -265,6 +288,31 @@ fn http_client(timeout: Duration) -> Result<Client> {
 pub fn cleanup_old_launcher() {
     if let Ok(exe) = std::env::current_exe() {
         cleanup_backup(&append_suffix(&exe, ".old"));
+        // After a VODKA -> RAZKA filename migration the previous process ran
+        // as vodka-launcher.exe, so its `.old` backup carries the legacy name.
+        if exe
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("razka-launcher.exe"))
+        {
+            let legacy = exe.with_file_name("vodka-launcher.exe");
+            cleanup_backup(&append_suffix(&legacy, ".old"));
+            cleanup_duplicate_launcher(&exe, &legacy);
+        }
+    }
+}
+
+/// During the filename transition the updater writes the same build to both
+/// names. Remove the leftover legacy copy only when it is a regular file
+/// byte-identical to the running RAZKA launcher (never a different binary).
+fn cleanup_duplicate_launcher(exe: &Path, legacy: &Path) {
+    if let Ok(meta) = fs::symlink_metadata(legacy)
+        && meta.is_file()
+        && meta.len() <= MAX_RELEASE_MEMBER
+        && let Ok(own) = fs::read(exe)
+        && own.len() as u64 == meta.len()
+        && fs::read(legacy).is_ok_and(|bytes| bytes == own)
+    {
+        let _ = fs::remove_file(legacy);
     }
 }
 
@@ -320,7 +368,8 @@ fn download_verified_zip(
     let asset_url = info
         .asset_url
         .as_deref()
-        .context("Release is missing vodka-win64.zip")?;
+        .context("Release is missing its portable ZIP asset")?;
+    let asset_name = release_asset_name(asset_url)?;
     ensure!(
         allowed_update_url(asset_url),
         "Refusing download from an unknown host"
@@ -352,20 +401,21 @@ fn download_verified_zip(
         sums_resp.status()
     );
     let sums_text = history::response_text(sums_resp, 64 * 1024).context("Reading SHA256SUMS.txt")?;
-    let expected_hash = parse_checksum(&sums_text, ASSET_NAME)
-        .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}"))?;
+    let expected_hash = parse_checksum(&sums_text, asset_name).with_context(|| {
+        format!("SHA256SUMS.txt did not contain a SHA-256 entry for {asset_name}")
+    })?;
 
     emit_progress(
         app,
         "downloading",
-        format!("Downloading VODKA v{}…", info.latest_version),
+        format!("Downloading RAZKA v{}…", info.latest_version),
         0,
         info.asset_size,
     );
     let mut response = client
         .get(asset_url)
         .send()
-        .context("Downloading vodka-win64.zip")?;
+        .with_context(|| format!("Downloading {asset_name}"))?;
     ensure!(
         response.status().is_success(),
         "Update download returned HTTP {}",
@@ -403,7 +453,7 @@ fn download_verified_zip(
             emit_progress(
                 app,
                 "downloading",
-                format!("Downloading VODKA v{}…", info.latest_version),
+                format!("Downloading RAZKA v{}…", info.latest_version),
                 downloaded,
                 total,
             );
@@ -426,7 +476,7 @@ fn download_verified_zip(
     let actual_hash = format!("{:x}", hasher.finalize());
     ensure!(
         actual_hash.eq_ignore_ascii_case(&expected_hash),
-        "SHA-256 mismatch for {ASSET_NAME}: expected {expected_hash}, got {actual_hash}"
+        "SHA-256 mismatch for {asset_name}: expected {expected_hash}, got {actual_hash}"
     );
 
     Ok(temp)
@@ -453,8 +503,8 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let second = iter.next();
     match (first, second) {
         (
-            "vodka.exe" | "larp.exe" | "vodka-launcher.exe" | "LICENSE" | "README.md"
-            | "CHANGELOG.md",
+            "vodka.exe" | "larp.exe" | "razka-launcher.exe" | "vodka-launcher.exe" | "LICENSE"
+            | "README.md" | "CHANGELOG.md",
             None,
         ) => Some(clean),
         ("linux", Some(file))
@@ -527,7 +577,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
         None => check()?,
     };
     if version.is_none() && !info.update_available {
-        bail!("VODKA v{} is already up to date", info.current_version);
+        bail!("RAZKA v{} is already up to date", info.current_version);
     }
 
     let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
@@ -577,7 +627,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
     emit_progress(
         app,
         "installing",
-        format!("Installing VODKA v{}…", info.latest_version),
+        format!("Installing RAZKA v{}…", info.latest_version),
         0,
         None,
     );
@@ -589,7 +639,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
         emit_progress(
             app,
             "restarting",
-            format!("Installed v{} - restarting VODKA...", info.latest_version),
+            format!("Updated to v{} — restarting RAZKA…", info.latest_version),
             0,
             None,
         );
@@ -757,6 +807,32 @@ mod tests {
         let star = format!("{} *dist/vodka-win64.zip\n", hash.to_uppercase());
         assert_eq!(parse_checksum(&star, ASSET_NAME).as_deref(), Some(hash));
         assert_eq!(parse_checksum("badhash  vodka-win64.zip", ASSET_NAME), None);
+    }
+
+    #[test]
+    fn release_asset_name_accepts_branded_and_legacy_zips_only() {
+        let base = "https://github.com/skuza-oss/vodka/releases/download";
+        assert_eq!(
+            release_asset_name(&format!("{base}/v0.26.0/vodka-win64.zip")).unwrap(),
+            "vodka-win64.zip"
+        );
+        assert_eq!(
+            release_asset_name(&format!("{base}/v0.26.1/razka-v0.26.1-win64.zip")).unwrap(),
+            "razka-v0.26.1-win64.zip"
+        );
+        for bad in [
+            format!("{base}/v0.26.1/razka-nightly-win64.zip"),
+            format!("{base}/v0.26.1/razka-v0.26.1-beta-win64.zip"),
+            format!("{base}/v0.26.1/razka-v0.26.1-win64.zip.exe"),
+            format!("{base}/v0.26.1/..%2Fvodka-win64.zip"),
+            format!("{base}/v0.26.1/"),
+        ] {
+            assert!(release_asset_name(&bad).is_err(), "{bad}");
+        }
+        let hash = "a".repeat(64);
+        let sums = format!("{hash}  razka-v0.26.1-win64.zip\n");
+        let name = release_asset_name(&format!("{base}/v0.26.1/razka-v0.26.1-win64.zip")).unwrap();
+        assert_eq!(parse_checksum(&sums, name).as_deref(), Some(hash.as_str()));
     }
 
     #[test]

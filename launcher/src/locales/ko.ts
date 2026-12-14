@@ -1,6 +1,33 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  // RAZKA — rebrand
+  "Set up RAZKA": "RAZKA 초기 설정",
+  "RAZKA version": "RAZKA 버전",
+  "Bring your story saves over. Your current RAZKA saves are backed up first, never deleted.": "스토리 세이브 파일을 가져옵니다. 기존 RAZKA 세이브는 삭제되지 않고 먼저 백업됩니다.",
+  "RAZKA v{0} is available — click to install": "RAZKA v{0} 사용 가능 — 클릭하여 설치",
+  "RAZKA v{0} — check for updates (GitHub, mirror git.gtahub.st)": "RAZKA v{0} — 업데이트 확인 (GitHub, 미러 git.gtahub.st)",
+  "RAZKA v{0} is available": "RAZKA v{0} 업데이트 가능",
+  "RAZKA v{0} is up to date.": "RAZKA v{0}은(는) 최신 버전입니다.",
+  "Install RAZKA v{0}?": "RAZKA v{0} 버전을 설치할까요?",
+  "This replaces RAZKA and its launcher. Your game and saves stay in place. Older versions may ignore newer settings.": "RAZKA와 런처를 교체합니다. 게임과 저장 파일은 그대로 유지됩니다. 이전 버전에서는 새 설정이 적용되지 않을 수 있습니다.",
+  "Stop RAZKA before installing an update.": "업데이트를 설치하기 전에 먼저 RAZKA를 종료하세요.",
+  "Join the RAZKA server on Fluxer": "Fluxer의 RAZKA 커뮤니티 서버 참여",
+  "RAZKA community": "RAZKA 커뮤니티",
+  "Support RAZKA on Ko-fi": "Ko-fi에서 RAZKA 후원하기",
+  "Support RAZKA": "RAZKA 후원",
+  "RAZKA update": "RAZKA 업데이트",
+  "RAZKA Core (vodka.exe)": "RAZKA 코어 (vodka.exe)",
+  "{0} running: it can swap triggers and bumpers or send each button twice. Close it while playing (RAZKA reads Xbox, PlayStation and most pads directly).": "{0} 실행 중: 트리거와 범퍼가 바뀌거나 버튼이 두 번 입력될 수 있습니다. 플레이 중에는 종료하세요 (RAZKA는 Xbox, PlayStation 및 대부분의 패드를 직접 인식합니다).",
+  "Downloading RAZKA v{0}…": "RAZKA v{0} 다운로드 중…",
+  "Installing RAZKA v{0}…": "RAZKA v{0} 설치 중…",
+  "Updated to v{0} — restarting RAZKA…": "v{0} 업데이트 완료 — RAZKA를 다시 시작합니다…",
+  "Found {0} unrecognized extra file(s) in shader-replace. Clean them so only RAZKA's shipped shaders remain.": "shader-replace 폴더에 알 수 없는 파일이 {0}개 더 있습니다. RAZKA에 포함된 셰이더만 남도록 정리하세요.",
+  "Clean ({0} RAZKA shader files, no foreign shader packs).": "정상입니다(RAZKA 셰이더 파일 {0}개, 외부 셰이더 팩 없음).",
+  " Your previous RAZKA saves were kept in {0}.": " 기존 RAZKA 세이브는 {0}에 보관되었습니다.",
+  "Open razka-launcher.exe in {0} to use the converted portable installation.": "변환된 포터블 설치를 사용하려면 {0}에서 razka-launcher.exe를 여세요.",
+  "Choose a save folder separate from the current RAZKA saves.": "현재 RAZKA 세이브 폴더와 분리된 세이브 폴더를 선택하세요.",
+  "Dark graphite & crimson": "어두운 그래파이트 & 크림슨",
   // RAZKA — Radeon Control Center & RDNA 4
   "Radeon": "Radeon",
   "Radeon GPU": "Radeon GPU",

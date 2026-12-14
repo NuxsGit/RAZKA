@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 // v0.4.15 introduced the shared launcher/core build stamp.
 const FIRST_PAIRED_BUILD: &str = "0.4.15";
 
-fn stable(tag: &str) -> Option<SemVer> {
+pub(super) fn stable(tag: &str) -> Option<SemVer> {
     let version = parse_semver(tag)?;
     (tag == format!("v{}.{}.{}", version.major, version.minor, version.patch)).then_some(version)
 }
@@ -91,7 +91,21 @@ fn info(source: Source, release: GitHubRelease, requested: Option<&str>) -> Resu
         );
         Ok(file)
     };
-    let zip = asset(ASSET_NAME)?;
+    // Since the RAZKA rebrand, GitHub releases publish the branded
+    // `razka-<tag>-win64.zip` alongside the `vodka-win64.zip` compatibility
+    // alias that pre-rebrand launchers still require (and v0.26.1 shipped the
+    // branded name only). Prefer the branded asset when present; if it is
+    // present but malformed, fail instead of silently downgrading.
+    let branded = format!("razka-{tag}-win64.zip");
+    let zip = if release
+        .assets
+        .iter()
+        .any(|a| a.name.eq_ignore_ascii_case(&branded))
+    {
+        asset(&branded)?
+    } else {
+        asset(ASSET_NAME)?
+    };
     let sums = asset(CHECKSUMS_NAME)?;
     ensure!(
         (1..=MAX_RELEASE_ZIP).contains(&zip.size) && (1..=65536).contains(&sums.size),
@@ -242,6 +256,40 @@ mod tests {
                 })
                 .into(),
         }
+    }
+
+    fn branded_release(tag: &str, with_legacy: bool) -> GitHubRelease {
+        let branded = format!("razka-{tag}-win64.zip");
+        let page = Source::GitHub.page();
+        let mut release = fixture(Source::GitHub, tag);
+        if !with_legacy {
+            release.assets.retain(|a| a.name != ASSET_NAME);
+        }
+        release.assets.insert(
+            0,
+            GitHubAsset {
+                name: branded.clone(),
+                size: 42,
+                browser_download_url: format!("{page}/download/{tag}/{branded}"),
+            },
+        );
+        release
+    }
+
+    #[test]
+    fn branded_zip_asset_is_preferred_and_still_strictly_validated() {
+        // v0.26.1 shipped only the branded ZIP: it must be selectable.
+        let only = info(Source::GitHub, branded_release("v0.26.1", false), None).unwrap();
+        assert!(only.asset_url.unwrap().ends_with("razka-v0.26.1-win64.zip"));
+
+        // A release carrying both names resolves to the branded one.
+        let both = info(Source::GitHub, branded_release("v0.27.0", true), None).unwrap();
+        assert!(both.asset_url.unwrap().ends_with("razka-v0.27.0-win64.zip"));
+
+        // A present-but-forged branded asset is an error, never a fallback.
+        let mut forged = branded_release("v0.27.0", true);
+        forged.assets[0].browser_download_url = "https://evil.example/x.zip".into();
+        assert!(info(Source::GitHub, forged, None).is_err());
     }
 
     #[test]
