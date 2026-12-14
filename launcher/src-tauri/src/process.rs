@@ -475,6 +475,10 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
             Some("2x") => Some("2"),
             Some("3x") => Some("3"),
             Some("4x") => Some("4"),
+            Some("5x") => Some("5"),
+            Some("6x") => Some("6"),
+            Some("7x") => Some("7"),
+            Some("8x") => Some("8"),
             _ => None,
         }
     } else {

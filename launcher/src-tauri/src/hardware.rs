@@ -5,6 +5,9 @@ use serde::Serialize;
 pub struct Hardware {
     pub gpu: Option<String>,
     pub vendor_id: Option<u32>,
+    /// DXGI PCI device id: lets the UI classify AMD generations natively
+    /// (Navi 48 / Navi 44 = RDNA 4) instead of relying on the marketing name.
+    pub device_id: Option<u32>,
     vram_bytes: Option<usize>,
     logical_cores: usize,
     os: String,
@@ -74,6 +77,7 @@ pub fn detect() -> Hardware {
                 .to_owned()
         }),
         vendor_id: adapter.as_ref().map(|desc| desc.VendorId),
+        device_id: adapter.as_ref().map(|desc| desc.DeviceId),
         vram_bytes: adapter.map(|desc| desc.DedicatedVideoMemory),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os,
@@ -85,6 +89,7 @@ pub fn detect() -> Hardware {
     Hardware {
         gpu: None,
         vendor_id: None,
+        device_id: None,
         vram_bytes: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os: std::env::consts::OS.to_owned(),

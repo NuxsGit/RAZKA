@@ -16,7 +16,7 @@ export type Language =
   | 'ko'
 export type Tab = 'Play' | 'Setup' | 'Settings' | 'Mods' | 'Runtimes' | 'Console'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
-export type SettingsTab = 'graphics' | 'upscaling' | 'keybinds' | 'game' | 'advanced'
+export type SettingsTab = 'graphics' | 'upscaling' | 'radeon' | 'keybinds' | 'game' | 'advanced'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
 export type AutoCenterMode = 'auto' | 'off' | 'on'
@@ -127,6 +127,8 @@ export interface UpdateProgress {
 export interface Hardware {
   gpu: string | null
   vendorId: number | null
+  /** PCI device id from DXGI (native AMD generation / RDNA 4 detection). */
+  deviceId?: number | null
   vramBytes: number | null
   logicalCores: number
   os: string

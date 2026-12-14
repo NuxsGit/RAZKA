@@ -337,6 +337,7 @@ export const launchFields: LaunchFieldMeta[] = [
 export const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'graphics', label: 'Graphics' },
   { id: 'upscaling', label: 'Upscaling & Frame Gen' },
+  { id: 'radeon', label: 'Radeon' },
   { id: 'keybinds', label: 'Controls' },
   { id: 'game', label: 'Game & Paths' },
   { id: 'advanced', label: 'Advanced' },
@@ -606,6 +607,10 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: '2x', label: '2×' },
     { value: '3x', label: '3×' },
     { value: '4x', label: '4×' },
+    { value: '5x', label: '5×' },
+    { value: '6x', label: '6×' },
+    { value: '7x', label: '7×' },
+    { value: '8x', label: '8×' },
   ],
   frame_generator: [
     { value: 'default', label: 'Auto' },

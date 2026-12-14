@@ -1,4 +1,4 @@
-//! Intel XeSS frame generation (`LARP_XESS_FG=<2..4>`, the multiplier: 2x to 4x, within what the card offers) from
+//! Intel XeSS frame generation (`LARP_XESS_FG=<2..8>`, the multiplier: 2x to 8x, within what the card offers) from
 //! Intel's `libxess_fg.dll` and `libxell.dll` in `LARP_XESS_PATH`. Unlike [`crate::dlssfg`], whose own pacer shows
 //! the frames it generates, XeSS FG is a swap chain: Intel's proxy is made in place of ours ([`swap_chain`]) and
 //! generates and paces the frames itself at each present. It needs Intel's latency library (XeLL) beside it, whose
@@ -158,7 +158,8 @@ static API: OnceLock<Result<Api, String>> = OnceLock::new();
 static VERSION: OnceLock<String> = OnceLock::new();
 
 /// The multiplier asked for (`LARP_XESS_FG` or `settings.ini` `frame_generator = xess`:
-/// 2 to 4; anything else: off).
+/// 2 to 8; anything else: off). Requests above Intel's SDK limit for the card are
+/// clamped at context creation and reported through [`capped`].
 fn asked() -> u32 {
     static ASKED: OnceLock<u32> = OnceLock::new();
     *ASKED.get_or_init(|| match std::env::var("LARP_XESS_FG") {
@@ -167,7 +168,7 @@ fn asked() -> u32 {
             .trim_end_matches(['x', 'X'])
             .parse()
             .ok()
-            .filter(|n| (2..=4).contains(n))
+            .filter(|n| (2..=crate::dlssfg::MAX_FG_MULTIPLIER).contains(n))
             .unwrap_or(0),
         _ => crate::dlssfg::asked_xess_multiplier(),
     })
