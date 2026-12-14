@@ -831,7 +831,8 @@ mod tests {
         }
         let hash = "a".repeat(64);
         let sums = format!("{hash}  razka-v0.26.1-win64.zip\n");
-        let name = release_asset_name(&format!("{base}/v0.26.1/razka-v0.26.1-win64.zip")).unwrap();
+        let branded_url = format!("{base}/v0.26.1/razka-v0.26.1-win64.zip");
+        let name = release_asset_name(&branded_url).unwrap();
         assert_eq!(parse_checksum(&sums, name).as_deref(), Some(hash.as_str()));
     }
 
