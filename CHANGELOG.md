@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.26.1 - First RAZKA release (RDNA 4 foundations, exact FPS telemetry and attested builds)
+
+First public RAZKA release, built on the VODKA `0.7.0` codebase (GPL-3.0-or-later). Ships the
+RDNA-focused runtime and the unified RAZKA launcher as a per-user NSIS installer and a portable
+ZIP for Windows x64 (`x86-64-v3` / AVX2), tuned for AMD Radeon (RDNA 4 / RX 9000). The 90 FPS
+native RDNA 4 target remains work in progress; see `README.md` for the engineering roadmap.
+
+### Radeon / RDNA 4 runtime
+- RDNA 4 shader translation and host fast paths, keeping conservative FP16 / `FAST_FP` masks on RDNA 2/3 (#1).
+- ReBAR-aware `GPU_UPLOAD` heap paths and batched dirty-range memory queries to reduce CPU-to-VRAM copy overhead.
+- AMD FidelityFX-first upscaling with optional frame generation (FSR, XeFG, DLSS FG and shader fallback paths).
+- Exact frame-rate telemetry in the F9 overlay and F10 performance metrics (#1).
+
+### Launcher and compatibility
+- Unified RAZKA launcher configuration replacing the legacy VODKA / LarpCity launcher entry points, while preserving VODKA configuration and save migration (#2).
+- Bundled `larp-ultrawide` (VI-Ultrawide, MIT) ultrawide support and first-person camera controls.
+
+### Build, security and release engineering
+- Windows CI enforcing `cargo fmt`, workspace-wide `clippy -D warnings`, runtime and launcher tests, and HLSL shader packaging checks (#3).
+- Supply-chain gates: `cargo-deny` (licenses, advisories, bans) for runtime and launcher, `cargo-audit`, `pnpm audit`, Gitleaks history scan, CodeQL and a proprietary-binary guard (#3).
+- Attested nightly and stable releases: SLSA build provenance, SHA-256 checksums, exact-tag checkout, version-sync and release-channel validation, Dependabot and categorized release notes (#3).
+
 ## 0.7.0 - Camera controls, background saves and experimental Radeon support
 
 ### Camera and launcher
