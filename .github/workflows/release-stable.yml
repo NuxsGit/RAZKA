@@ -249,36 +249,6 @@ jobs:
             [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "$Name=$Value`n", [Text.UTF8Encoding]::new($false))
           }
           $repo = $env:REPO; $server = $env:SERVER; $tag = $env:TAG
-          # Primary source of truth: the CHANGELOG.md section whose version the
-          # meta step already verified against this tag and every manifest. This
-          # keeps notes deterministic and independent of GitHub API permissions.
-          $core = ($tag -replace '^v', '') -replace '-(alpha|beta|rc)\.?\d+$', ''
-          $changelogMatch = [regex]::Match(
-            (Get-Content -Raw -LiteralPath 'CHANGELOG.md'),
-            "(?ms)^## $([regex]::Escape($core))(?!\S)[^\r\n]*\r?\n(?<body>.*?)(?=^## |\z)")
-          if (-not $changelogMatch.Success) { throw "CHANGELOG.md has no '## $core' section for tag '$tag'." }
-          $highlights = "## What's new in $tag`n`n$($changelogMatch.Groups['body'].Value.Trim())"
-          # Optional PR categorization (.github/release.yml). GitHub's
-          # generate-notes endpoint can reject the Actions GITHUB_TOKEN with
-          # 403 "Resource not accessible by integration" even though it works
-          # with user tokens; that must never fail a built & attested release.
-          # Surface the real error as a workflow annotation + step summary.
-          $generated = ''
-          $notesErrFile = Join-Path ([IO.Path]::GetTempPath()) 'razka-generate-notes.err'
-          $prevEAP = $ErrorActionPreference
-          $ErrorActionPreference = 'Continue'
-          $generatedRaw = & gh api -X POST "repos/$repo/releases/generate-notes" -f "tag_name=$tag" -f "target_commitish=$($env:SHA)" --jq .body 2>$notesErrFile
-          $notesExit = $LASTEXITCODE
-          $ErrorActionPreference = $prevEAP
-          if ($notesExit -eq 0 -and $generatedRaw) {
-            $generated = ($generatedRaw -join "`n").TrimEnd()
-          } else {
-            $errText = if (Test-Path -LiteralPath $notesErrFile) { (Get-Content -Raw -LiteralPath $notesErrFile).Trim() } else { "gh exited $notesExit" }
-            $errOneLine = ($errText -replace '\r?\n', ' | ')
-            Write-Host "::warning::generate-notes unavailable (using CHANGELOG.md notes): $errOneLine"
-            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "> generate-notes unavailable (used CHANGELOG.md notes): $errOneLine" -Encoding utf8
-          }
-          $global:LASTEXITCODE = $null
           # Single source of truth: build the Markdown table from SHA256SUMS.txt.
           $rows = foreach ($line in (Get-Content -LiteralPath 'dist/SHA256SUMS.txt')) {
             if ($line -match '^([0-9a-f]{64})  (.+)$') { "| ``$($Matches[2])`` | ``$($Matches[1])`` |" }
@@ -292,11 +262,40 @@ jobs:
           }
           $sourceTag = "$server/$repo/archive/refs/tags/$tag.tar.gz"
           $sourceSha = "$server/$repo/archive/$($env:SHA).zip"
-          $lines = @(
-            $channel
-            ''
-            $highlights
-            ''
+          $lines = @($channel, '')
+          # Highlights are computed locally from the checkout (CHANGELOG.md section
+          # already version-checked by the meta step + git log, as in the nightly
+          # workflow). No GitHub generate-notes call: POST /releases/generate-notes
+          # rejects the Actions GITHUB_TOKEN, and native stderr handling under
+          # Windows PowerShell 5.1 must not be able to abort an attested release.
+          try {
+            $core = ($tag -replace '^v', '') -replace '-(alpha|beta|rc)\.?\d+$', ''
+            $m = [regex]::Match((Get-Content -Raw -LiteralPath 'CHANGELOG.md'), "(?ms)^## $([regex]::Escape($core))(?!\S)[^\r\n]*\r?\n(?<body>.*?)(?=^## |\z)")
+            if (-not $m.Success) { throw "CHANGELOG.md has no '## $core' section for tag '$tag'." }
+            $lines += @("## What's new in $tag", '', $m.Groups['body'].Value.Trim(), '')
+            $prevTag = @(& git tag --list 'v*' --sort=creatordate) | Where-Object { $_ -and $_ -ne $tag } | Select-Object -Last 1
+            $changeTitle = "## Recent commits (first tagged release $tag)"
+            $commits = @()
+            if ($prevTag) {
+              $changeTitle = "## What's Changed ($prevTag...$tag)"
+              $commits = @(& git log --no-merges -n 60 --pretty=format:'- `%h` %s' "$prevTag..HEAD")
+              if ($LASTEXITCODE -ne 0) { $commits = @() }
+            }
+            if (-not $commits) {
+              $commits = @(& git log --no-merges -n 20 --pretty=format:'- `%h` %s')
+            }
+            $global:LASTEXITCODE = $null
+            $historyUrl = if ($prevTag) { "$server/$repo/compare/$prevTag...$tag" } else { "$server/$repo/commits/$tag" }
+            $lines += @('---', '', $changeTitle, '', ($commits -join "`n"), '', "**Full history**: $historyUrl", '')
+          } catch {
+            # Notes are cosmetic: surface the exact failure as an API-visible
+            # annotation, then keep publishing with the checksum/source sections.
+            $msg = ($_.Exception.Message -replace '\r?\n', ' | ')
+            Write-Host "::error::Release highlights generation failed (publishing minimal notes): $msg"
+            [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "> Release highlights failed: $msg`n", [Text.UTF8Encoding]::new($false))
+            $global:LASTEXITCODE = $null
+          }
+          $lines += @(
             '---'
             ''
             '## Downloads'
@@ -327,9 +326,6 @@ jobs:
             "- $sourceSha (immutable commit archive)"
             'Proprietary GPU runtimes (AMD FidelityFX, D3D12 Agility, NVIDIA DLSS…) are **not** bundled; `scripts/get-runtimes.ps1` and the launcher fetch them from their publishers.'
           )
-          if ($generated) {
-            $lines += @('', '---', '', $generated)
-          }
           $body = $lines -join "`n"
           [IO.File]::WriteAllText((Join-Path (Resolve-Path 'dist') 'release-body.md'), $body, [Text.UTF8Encoding]::new($false))
           Set-Output 'body' 'dist/release-body.md'
