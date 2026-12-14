@@ -15,13 +15,10 @@ permissions:
 
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  RECOVERY_RUN_ID: '49375064532'
-  RECOVERY_TAG: 'v0.26.1'
-  RECOVERY_PR: '7'
 
 jobs:
   recover:
-    name: Diagnose notes step & publish ${{ env.RECOVERY_TAG }} from run ${{ env.RECOVERY_RUN_ID }}
+    name: Diagnose notes step & publish v0.26.1 from run 49375064532
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -31,7 +28,7 @@ jobs:
       - name: Checkout the exact release tag (CHANGELOG.md source)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.RECOVERY_TAG }}
+          ref: v0.26.1
           fetch-depth: 0
           persist-credentials: false
 
@@ -43,13 +40,13 @@ jobs:
 
       - name: Download the attested release files from the build run
         run: |
-          gh run download "${{ env.RECOVERY_RUN_ID }}" --name "RAZKA-${{ env.RECOVERY_TAG }}-win64" --dir dist
+          gh run download "49375064532" --name "RAZKA-v0.26.1-win64" --dir dist
           Get-ChildItem -LiteralPath dist | Format-Table Name, Length
 
       - name: Verify SLSA provenance of the downloaded files before publishing
         env:
-          ZIP_NAME: razka-${{ env.RECOVERY_TAG }}-win64.zip
-          SETUP_NAME: RAZKA-${{ env.RECOVERY_TAG }}-Setup.exe
+          ZIP_NAME: razka-v0.26.1-win64.zip
+          SETUP_NAME: RAZKA-v0.26.1-Setup.exe
         run: |
           gh attestation verify "dist/$env:ZIP_NAME" --repo ${{ github.repository }}
           gh attestation verify "dist/$env:SETUP_NAME" --repo ${{ github.repository }}
@@ -60,11 +57,11 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
-          TAG: ${{ env.RECOVERY_TAG }}
+          TAG: v0.26.1
           IS_PRE: 'false'
-          ZIP_NAME: razka-${{ env.RECOVERY_TAG }}-win64.zip
-          SETUP_NAME: RAZKA-${{ env.RECOVERY_TAG }}-Setup.exe
-          PR: ${{ env.RECOVERY_PR }}
+          ZIP_NAME: razka-v0.26.1-win64.zip
+          SETUP_NAME: RAZKA-v0.26.1-Setup.exe
+          PR: 7
         run: |
           $ErrorActionPreference = 'Continue'
           $env:SHA = (& git rev-parse HEAD).Trim()
@@ -94,7 +91,7 @@ jobs:
           $bodyExists = Test-Path -LiteralPath 'dist/release-body.md'
           $fence = [string]::new([char]96, 3)
           $rep = @(
-            "### Release notes diagnostic — $env:TAG (run ${{ env.RECOVERY_RUN_ID }})"
+            "### Release notes diagnostic — $env:TAG (run 49375064532)"
             ""
             "- **Windows PowerShell 5.1 exit code:** ``$notesExit``"
             "- **release-body.md produced under 5.1:** ``$bodyExists``"
@@ -117,10 +114,10 @@ jobs:
         env:
           REPO: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
-          TAG: ${{ env.RECOVERY_TAG }}
+          TAG: v0.26.1
           IS_PRE: 'false'
-          ZIP_NAME: razka-${{ env.RECOVERY_TAG }}-win64.zip
-          SETUP_NAME: RAZKA-${{ env.RECOVERY_TAG }}-Setup.exe
+          ZIP_NAME: razka-v0.26.1-win64.zip
+          SETUP_NAME: RAZKA-v0.26.1-Setup.exe
         run: |
           $ErrorActionPreference = 'Stop'
           $env:SHA = (& git rev-parse HEAD).Trim()
