@@ -232,8 +232,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # shell: pwsh (PowerShell 7) is REQUIRED here instead of the job default
+      # powershell (Windows PowerShell 5.1). The runner writes run: scripts as
+      # UTF-8 WITHOUT a BOM; powershell.exe 5.1 then re-reads them as ANSI
+      # (Windows-1252), where an em-dash (UTF-8 E2 80 94) decodes to a string
+      # ending in byte 0x94 = U+201D RIGHT DOUBLE QUOTATION MARK, which
+      # PowerShell treats as a string delimiter. That silently terminates
+      # double-quoted strings such as the Portable download line and fails the
+      # step with a ParserError BEFORE any statement executes (seen on the
+      # first v0.26.1 tag runs). pwsh reads UTF-8 correctly; this exact script
+      # was verified end-to-end under pwsh 7 to publish v0.26.1.
       - name: Compose categorized notes (CHANGELOG highlights, SHA-256 table, Get-FileHash, GPLv3 §6 source)
         id: notes
+        shell: pwsh
         env:
           REPO: ${{ github.repository }}
           SERVER: ${{ github.server_url }}
