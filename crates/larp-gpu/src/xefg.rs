@@ -193,6 +193,8 @@ static SHOWN_EACH: AtomicU32 = AtomicU32::new(0);
 /// (e.g. 3x/4x on NVIDIA/AMD, where Intel caps `libxess_fg` to 2x), stores the
 /// capped multiplier (`> 0`) so the overlay and logs can explain why.
 static CAPPED_TO: AtomicU32 = AtomicU32::new(0);
+/// `max_supported_interpolations` reported by Intel's SDK (0: not opened yet).
+static SDK_MOST: AtomicU32 = AtomicU32::new(0);
 static GENERATED: AtomicU64 = AtomicU64::new(0);
 
 /// For the overlay: XeSS FG's version and the multiplier while it generates.
@@ -206,6 +208,21 @@ pub(crate) fn status() -> Option<(String, u32)> {
 pub(crate) fn capped() -> Option<(u32, u32)> {
     let cap = CAPPED_TO.load(Relaxed);
     (cap > 0 && asked() > cap).then(|| (asked(), cap))
+}
+
+/// The most frames XeSS can generate to one of the title's on this GPU, for
+/// menus. Once open, Intel's SDK has the final word; before that, Intel caps
+/// non-Intel adapters at one interpolated frame (2x) and Arc gets the ceiling.
+pub fn menu_cap() -> u32 {
+    let known = SDK_MOST.load(Relaxed);
+    if known > 0 {
+        return known.min(crate::dlssfg::MOST_GENERATED);
+    }
+    if crate::host::vendor_id() == 0x8086 {
+        crate::dlssfg::MOST_GENERATED
+    } else {
+        1
+    }
 }
 
 fn resolve_xess_dir() -> Result<std::path::PathBuf, String> {
@@ -494,6 +511,7 @@ pub(crate) fn swap_chain(
     let mut props = Properties::default();
     // SAFETY: a made context and room for the answer.
     unsafe { (api.properties)(fg, &mut props) };
+    SDK_MOST.store(props.max_supported_interpolations, Relaxed);
     let interpolated = (asked() - 1).min(props.max_supported_interpolations.max(1));
     let most = props.max_supported_interpolations.saturating_add(1);
     let actual = interpolated.saturating_add(1);

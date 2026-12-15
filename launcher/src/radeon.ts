@@ -1,4 +1,4 @@
-import type { Hardware } from './types'
+import type { Hardware, Values } from './types'
 import { vendor } from './runtimePlan'
 
 /** PCI vendor id for AMD. */
@@ -35,7 +35,7 @@ export interface RadeonProfile {
   nativeFp16: boolean
   /** Zero-copy `GPU_UPLOAD` heap path (also requires Resizable BAR enabled). */
   rebarUpload: boolean
-  /** Sensible upper FG target for this card when the backend allows it. */
+  /** FSR Frame Generation always interpolates one frame (2× present rate). */
   maxRecommendedFg: number
   vramGb: number | null
 }
@@ -98,7 +98,7 @@ export function radeonProfile(gpu?: Hardware | null): RadeonProfile {
     wmma: isRdna4,
     nativeFp16: isRdna4,
     rebarUpload: isAmd && (architecture === 'rdna4' || architecture === 'rdna3' || architecture === 'rdna2'),
-    maxRecommendedFg: isRdna4 ? 8 : architecture === 'rdna3' || architecture === 'rdna2' ? 4 : 2,
+    maxRecommendedFg: 2,
     vramGb: typeof vramBytes === 'number' && vramBytes > 0
       ? Math.round((vramBytes / 1024 ** 3) * 10) / 10
       : null,
@@ -129,6 +129,23 @@ export function frameGenerationCap(generator: string, gpu?: Hardware): FgCap {
     return { max: 2, reason: 'xessNonIntel' }
   }
   return { max: MAX_LAYER_FG_MULTIPLIER, reason: null }
+}
+
+/** Frame generator the Radeon launcher drives for the current INI selection. */
+export function selectedFgGenerator(values: Values): 'fsr' | 'xess' {
+  return values.frame_generator === 'xess' ? 'xess' : 'fsr'
+}
+
+/**
+ * The rate the active backend really produces on this GPU. A legacy INI request
+ * above the ceiling (e.g. 8x written for DLSS, now running FSR) is displayed
+ * and timed at the real cap instead of showing a selected-but-disabled fake.
+ * The stored value is left untouched until the user picks a rate.
+ */
+export function effectiveFgValue(values: Values, gpu?: Hardware): string {
+  const requested = values.frame_generation ?? 'default'
+  const cap = frameGenerationCap(selectedFgGenerator(values), gpu)
+  return clampedFgValue(requested, cap) ?? requested
 }
 
 export function fgRateToMultiplier(value: string): number {
@@ -165,7 +182,7 @@ export const RADEON_FEATURES: RadeonFeature[] = [
   { id: 'fsr4', name: 'FSR 4 (ML upscaling)', scope: 'runtime', rdna4Only: true, supported: p => p.fsr4 },
   { id: 'shaders', name: 'RDNA 4 FP16 / WMMA shaders', scope: 'runtime', rdna4Only: true, supported: p => p.nativeFp16 },
   { id: 'rebar', name: 'Smart Access Memory / ReBAR', scope: 'both', rdna4Only: false, supported: p => p.rebarUpload },
-  { id: 'fg', name: 'Frame Generation (up to 8x)', scope: 'runtime', rdna4Only: false, supported: p => p.isAmd },
+  { id: 'fg', name: 'FSR Frame Generation (2x)', scope: 'runtime', rdna4Only: false, supported: p => p.isAmd },
   { id: 'antilag2', name: 'AMD Anti-Lag 2', scope: 'driver', rdna4Only: false, supported: p => p.isAmd },
   { id: 'afmf', name: 'Fluid Motion Frames (AFMF 2.1)', scope: 'driver', rdna4Only: false, supported: p => p.isAmd },
   { id: 'chill', name: 'Radeon Chill', scope: 'driver', rdna4Only: false, supported: p => p.isAmd },
@@ -173,14 +190,15 @@ export const RADEON_FEATURES: RadeonFeature[] = [
 ]
 
 export interface RadeonFeatureView extends RadeonFeature {
-  active: boolean
+  /** Hardware capability only, never a claim that Adrenalin is currently enabled. */
+  capable: boolean
   locked: boolean
 }
 
 export function radeonFeatureViews(profile: RadeonProfile): RadeonFeatureView[] {
   return RADEON_FEATURES.map(feature => ({
     ...feature,
-    active: profile.isAmd && feature.supported(profile),
+    capable: profile.isAmd && feature.supported(profile),
     locked: feature.rdna4Only && !profile.isRdna4,
   }))
 }

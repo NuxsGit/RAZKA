@@ -2057,6 +2057,13 @@ pub(crate) fn host() -> Option<&'static Host> {
     host_for(HostUse::Gameplay)
 }
 
+/// PCI vendor of the adapter the host device was created on (0 before that).
+pub(crate) fn vendor_id() -> u32 {
+    HOST_VENDOR.load(Ordering::Relaxed)
+}
+
+static HOST_VENDOR: AtomicU32 = AtomicU32::new(0);
+
 fn host_for(usage: HostUse) -> Option<&'static Host> {
     HOST.get_or_init(|| match create(usage) {
         Ok(host) => {
@@ -2184,6 +2191,7 @@ fn checked_device(
         let mut device: Option<ID3D12Device> = None;
         D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
         let device = device.ok_or_else(windows::core::Error::empty)?;
+        HOST_VENDOR.store(vendor, Ordering::Relaxed);
         let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL {
             HighestShaderModel: D3D_SHADER_MODEL_6_6,
         };

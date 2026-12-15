@@ -300,6 +300,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DATA_DIR",
     "LARP_DLSS_PATH",
     "LARP_FSR_PATH",
+    "LARP_FSR_VERSION",
     "LARP_XESS_PATH",
     "LARP_STREAMLINE_DIR",
     "LARP_MNK_BINDINGS",
@@ -507,6 +508,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
                 eprintln!("could not write {}: {error}", ini.display());
             }
         }
+    }
+    if matches!(launch.fsr_version.as_str(), "3.1" | "4") {
+        child.env("LARP_FSR_VERSION", &launch.fsr_version);
     }
     if launch.resolution != DEFAULT {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();

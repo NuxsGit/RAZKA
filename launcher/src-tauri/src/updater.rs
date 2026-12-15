@@ -20,7 +20,12 @@ mod history;
 mod install;
 pub use history::previous_releases;
 
-pub const REPO: &str = "skuza-oss/vodka";
+pub const REPO: &str = "NuxsGit/RAZKA";
+/// Forgejo mirror (`owner/repo` on git.gtahub.st) that `Publish Mirror` /
+/// `scripts/publish-mirror.ps1` target once `GTAHUB_TOKEN` is configured.
+/// Never upstream VODKA: its v0.7.x line is both older than RAZKA (which
+/// would hide every RAZKA update behind "up to date") and another product.
+pub const MIRROR_REPO: &str = "nuxsgit/razka";
 
 /// Where releases are published. GitHub is asked first; the mirror on
 /// git.gtahub.st (Forgejo, same release JSON shape) is used when GitHub
@@ -41,15 +46,15 @@ impl Source {
 
     fn api(self) -> &'static str {
         match self {
-            Source::GitHub => "https://api.github.com/repos/skuza-oss/vodka/releases",
-            Source::Mirror => "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases",
+            Source::GitHub => "https://api.github.com/repos/NuxsGit/RAZKA/releases",
+            Source::Mirror => "https://git.gtahub.st/api/v1/repos/nuxsgit/razka/releases",
         }
     }
 
     fn page(self) -> String {
         match self {
             Source::GitHub => format!("https://github.com/{REPO}/releases"),
-            Source::Mirror => "https://git.gtahub.st/skuza/vodka/releases".to_owned(),
+            Source::Mirror => format!("https://git.gtahub.st/{MIRROR_REPO}/releases"),
         }
     }
 }
@@ -811,7 +816,7 @@ mod tests {
 
     #[test]
     fn release_asset_name_accepts_branded_and_legacy_zips_only() {
-        let base = "https://github.com/skuza-oss/vodka/releases/download";
+        let base = "https://github.com/NuxsGit/RAZKA/releases/download";
         assert_eq!(
             release_asset_name(&format!("{base}/v0.26.0/vodka-win64.zip")).unwrap(),
             "vodka-win64.zip"
@@ -966,14 +971,42 @@ mod tests {
     }
 
     #[test]
+    fn update_channel_tracks_razka_releases_not_upstream_vodka() {
+        // Upstream's latest is v0.7.x: querying it made every RAZKA v0.26.x
+        // report "up to date" and would never surface a RAZKA release.
+        assert_eq!(REPO, "NuxsGit/RAZKA");
+        assert_eq!(MIRROR_REPO, "nuxsgit/razka");
+        assert_eq!(
+            Source::GitHub.api(),
+            "https://api.github.com/repos/NuxsGit/RAZKA/releases"
+        );
+        assert_eq!(
+            Source::Mirror.api(),
+            "https://git.gtahub.st/api/v1/repos/nuxsgit/razka/releases"
+        );
+        assert_eq!(
+            Source::GitHub.page(),
+            "https://github.com/NuxsGit/RAZKA/releases"
+        );
+        assert_eq!(
+            Source::Mirror.page(),
+            "https://git.gtahub.st/nuxsgit/razka/releases"
+        );
+        for source in [Source::GitHub, Source::Mirror] {
+            assert!(!source.api().contains("vodka"));
+            assert!(!source.page().contains("vodka"));
+        }
+    }
+
+    #[test]
     fn allowed_github_hosts_rejects_untrusted_urls() {
         assert!(allowed_update_url(
-            "https://github.com/skuza-oss/vodka/releases/download/v0.2.0/vodka-win64.zip"
+            "https://github.com/NuxsGit/RAZKA/releases/download/v0.26.2/vodka-win64.zip"
         ));
         assert!(allowed_update_url(
             "https://objects.githubusercontent.com/abc/vodka-win64.zip"
         ));
-        assert!(!allowed_update_url("http://github.com/skuza-oss/vodka"));
+        assert!(!allowed_update_url("http://github.com/NuxsGit/RAZKA"));
         assert!(allowed_update_url(
             "https://git.gtahub.st/attachments/0b5a598c-ceb8-453a-b96b-795148bcf850"
         ));

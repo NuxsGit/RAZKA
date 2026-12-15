@@ -1,15 +1,32 @@
-import { runtimePlan, vendor } from './runtimePlan'
+import { radeonRuntimePlan, vendor } from './runtimePlan'
 import { createLiveTelemetry, frameMetricDetails, frameMetricTitle, updateFrameMetrics } from './frameMetrics'
 import {
   clampedFgValue,
   fgRateToMultiplier,
   frameGenerationCap,
-  radeonFeatureViews,
-  radeonPreset,
   radeonProfile,
-  type RadeonPresetId,
   type RadeonProfile,
 } from './radeon'
+import {
+  activeRadeonPresetLabel,
+  RADEON_PRESET_IDS,
+  radeonPreset,
+  type RadeonPresetId,
+} from './radeonProfiles'
+import { RAZKA_LINKS } from './links'
+import { radeonSettingDescription } from './radeonCopy'
+import { navigationLabel, renderShell } from './views/shell'
+import { renderDashboard, renderGpuTelemetry, renderUpscalingLatency, type DashboardModel } from './views/dashboard'
+import { adrenalinChecklist, renderRadeonCenter } from './views/radeonCenter'
+import {
+  classifyLog,
+  consoleCounts,
+  createLogRowElement,
+  emptyConsoleMessage,
+  filterLogs,
+  formatPlainLog,
+  renderConsoleView,
+} from './views/console'
 import './radeon.css'
 import { renderMods, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
@@ -54,21 +71,7 @@ import {
   type SegmentedOption,
 } from './controls'
 import { getLanguage, LAUNCHER_LANGUAGES, setLanguage, t } from './i18n'
-import {
-  applyThemeToDocument,
-  buildThemeForPreset,
-  contrastInkForHex,
-  CORE_TOKEN_KEYS,
-  detectActivePreset,
-  formatCssTokensSnippet,
-  getPreset,
-  hasCustomTokenOverrides,
-  isValidHex,
-  normalizeHex,
-  PALETTE_PRESETS,
-  resolveEffectiveTokens,
-  THEME_TOKENS,
-} from './palette'
+import { applyThemeToDocument, buildThemeForPreset } from './palette'
 import type {
   AutoCenterMode,
   Bindings,
@@ -76,6 +79,7 @@ import type {
   Bootstrap,
   Config,
   Definition,
+  FsrVersion,
   Hardware,
   LaunchOptions,
   LegacyMigrationReport,
@@ -85,7 +89,6 @@ import type {
   Package,
   PathCheckState,
   Paths,
-  PresetId,
   ProcessKind,
   ProcessStatus,
   PromptStyle,
@@ -99,21 +102,14 @@ import type {
   UpdateInfo,
   UpdateProgress,
   Values,
+  VideoMemory,
 } from './types'
 import { backendText } from './backend-text'
 import { esc, navigationIndex, renderChoices, renderSwitch } from './ui'
 import './theme.css'
 import './style.css'
 import './shell.css'
-
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'Play', label: 'Play', icon: icons.play },
-  { id: 'Setup', label: 'PC Setup', icon: icons.setup },
-  { id: 'Settings', label: 'Settings', icon: icons.settings },
-  { id: 'Mods', label: 'Mods', icon: icons.mods },
-  { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
-  { id: 'Console', label: 'Console', icon: icons.console },
-]
+import './obsidian.css'
 
 const TITLE_CASE: Values = {
   default: 'Auto',
@@ -156,6 +152,9 @@ let boot: Bootstrap
 let config: Config
 let tab: Tab = 'Play'
 let hardware: Hardware | undefined
+let videoMemory: VideoMemory | null | undefined
+let memoryPollTimer: number | undefined
+let modsImporting = false
 let cachedRadeonHardware: Hardware | undefined
 let cachedRadeonProfile: RadeonProfile | undefined
 
@@ -209,12 +208,11 @@ type NoticeAction = { label: string; action: string; primary?: boolean }
 let notice: { text: string; error: boolean; actions?: NoticeAction[] } | undefined
 let logLines: StoredLogLine[] = []
 let logFilter: LogFilter = 'all'
+let logSearch = ''
 let autoScroll = true
 let search = ''
 let settingsTab: SettingsTab = 'graphics'
 let untestedOpen = false
-let paletteOpen = false
-let tokensOpen = false
 let colorSaveTimer: number | undefined
 const copyFeedback = new WeakMap<HTMLButtonElement, { html: string; timer: number }>()
 let bindingsState: Bindings | undefined
@@ -293,11 +291,22 @@ function isIntelGpu(): boolean {
 }
 
 function selectedRuntimes() {
-  return runtimePlan(packages, hardware, {
+  return radeonRuntimePlan(packages, {
     upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
     generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
     int8: config.launch.dlssInt8 !== 'off', unlocker: config.launch.useMfgUnlocker,
   })
+}
+
+const NVIDIA_ONLY_UI_KEYS = new Set([
+  'dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker',
+])
+
+function visibleSettingOptions(key: string): SegmentedOption[] {
+  const options = key === 'frame_generation' ? frameGenerationOptions() : segmentedTitleControls[key] ?? []
+  return key === 'upscaler' || key === 'frame_generator'
+    ? options.filter(option => option.value !== 'dlss')
+    : options
 }
 
 function frameGenerationOptions(): SegmentedOption[] {
@@ -305,7 +314,7 @@ function frameGenerationOptions(): SegmentedOption[] {
   if (!cap.reason) return segmentedTitleControls.frame_generation
   const reason = cap.reason === 'fsr2x'
     ? 'FSR Frame Generation supports 2× only.'
-    : 'Intel XeSS Frame Generation runs at 2× on NVIDIA/AMD GPUs (3×/4× require Intel Arc).'
+    : 'Intel XeSS Frame Generation runs at 2× outside Intel Arc (3×/4× require Intel Arc).'
   return segmentedTitleControls.frame_generation.map(opt =>
     fgRateToMultiplier(opt.value) > cap.max ? { ...opt, disabled: true, title: reason } : opt,
   )
@@ -407,30 +416,6 @@ function isFieldModified(key: string): boolean {
   return isLaunchModified(key as keyof LaunchOptions)
 }
 
-function dlssFgStackState(): {
-  checked: boolean
-  dlssReady: boolean
-  streamlineReady: boolean
-  mfgReady: boolean
-  missingIds: string[]
-} {
-  if (!runtimesChecked || packages.length === 0) {
-    return { checked: false, dlssReady: false, streamlineReady: false, mfgReady: false, missingIds: [] }
-  }
-  const ok = (id: string) => {
-    const p = packages.find(pkg => pkg.id === id)
-    return p?.status === 'Verified'
-  }
-  const dlssReady = ok('dlss')
-  const streamlineReady = ok('streamline')
-  const mfgReady = ok('mfg')
-  const missingIds: string[] = []
-  if (!dlssReady) missingIds.push('dlss')
-  if (!streamlineReady) missingIds.push('streamline')
-  if (!mfgReady) missingIds.push('mfg')
-  return { checked: true, dlssReady, streamlineReady, mfgReady, missingIds }
-}
-
 /** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
   if (config.launch.dsInput === 'sdl' && ['dsTriggers', 'dsTriggerStrength', 'dsLightbar'].includes(key)) {
@@ -445,7 +430,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     return { disabled: true, offHint: t('DLSS needs an RTX card. FSR works on most GPUs.') }
   }
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
-    if (up === 'off') return { disabled: true, offHint: t('Choose DLSS, FSR or XeSS to adjust this.') }
+    if (up === 'off') return { disabled: true, offHint: t('Choose FSR or XeSS to adjust this.') }
   }
   if (key === 'dlssPreset' || key === 'ray_reconstruction' || key === 'dlssInt8') {
     if (up === 'off' || up === 'fsr' || up === 'xess') {
@@ -453,8 +438,8 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
   }
   if (key === 'upscaler_sharpener') {
-    if (up === 'off' || up === 'fsr' || up === 'xess') {
-      return { disabled: true, offHint: t('Only when Upscaler is set to DLSS or Auto (FSR/XeSS handle sharpening).') }
+    if (up === 'off') {
+      return { disabled: true, offHint: t('Choose FSR or XeSS to adjust this.') }
     }
     const sharp = settingValue('upscaler_sharpening')
     if (sharp === 'off') {
@@ -462,7 +447,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
   }
   if (key === 'frame_generator') {
-    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, or XeSS.') }
+    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose FSR or XeSS.') }
   }
   if (key === 'useMfgUnlocker') {
     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to use MFG-Unlocker.') }
@@ -700,6 +685,10 @@ function saveTitleSetting(key: string, nextValue: string, label?: string, deboun
   if (nextValue === 'default') delete values[key]
   else values[key] = nextValue
   pendingSettingWrites[key] = nextValue
+  if (key === 'upscaler' && (nextValue === 'fsr' || nextValue === 'xess')) {
+    values.frame_generator = nextValue
+    pendingSettingWrites.frame_generator = nextValue
+  }
 
   // Clamp any rate above the selected generator's real cap on this GPU.
   if (key === 'frame_generator') {
@@ -760,20 +749,18 @@ function ingestLogMetrics(line: LogLine): void {
  * ============================================================================ */
 
 function getPageTitleHtml(): string {
-  if (tab === 'Setup') return esc(t('PC Setup'))
-  if (tab !== 'Play') return esc(t(tab))
-  if (process?.active && process.kind === 'play') return tx('Playing')
-  if (process?.active && process.kind === 'shaders') return esc(t('Prepare Shaders'))
-  if (!ready) return tx('Set up RAZKA')
-  return esc(t('Ready to play'))
+  if (tab === 'Radeon') return esc(t('Radeon Control Center'))
+  return esc(navigationLabel(tab))
 }
 
 function getTopbarSubtitle(): string {
   switch (tab) {
     case 'Play':
       return ready
-        ? t('Changes save automatically')
+        ? activeRadeonPresetLabel(config.launch, values, radeonInfo())
         : t('Select the game folder and vodka.exe.')
+    case 'Radeon':
+      return hardware?.gpu ?? t('Radeon GPU')
     case 'Setup':
       return t('Check your PC for common problems.')
     case 'Settings':
@@ -784,7 +771,7 @@ function getTopbarSubtitle(): string {
       const { verified, recommended } = selectedRuntimes()
       return runtimesChecked
         ? t('{0} / {1} verified · SHA-256', verified, recommended.length)
-        : t('Signed runtimes & MFG-Unlocker')
+        : t('Verified FidelityFX & game runtimes')
     }
     case 'Console':
       return t('{0} lines captured', logLines.length.toLocaleString(getLanguage()))
@@ -809,7 +796,7 @@ function updateTopbarLiveChip(): void {
             : ''
         label.textContent = t('Shaders{0}', pct)
       } else {
-        label.textContent = t('NV Profile…')
+        label.textContent = t('Preparing Shaders')
       }
     }
   } else if (runtimeBusy) {
@@ -818,24 +805,6 @@ function updateTopbarLiveChip(): void {
     if (label) label.textContent = runtimeProgress?.message ? t('Installing · {0}', backendText(runtimeProgress.message)) : t('Installing runtimes…')
   } else {
     chip.hidden = true
-  }
-}
-
-function updatePaletteTrigger(): void {
-  const active = detectActivePreset(config.theme)
-  const custom = hasCustomTokenOverrides(config.theme)
-  const preset = getPreset(active)
-  const resolved = resolveEffectiveTokens(config.theme)
-  const nameEl = el('palette-trigger-name')
-  const swatchesEl = el('palette-trigger-swatches')
-  if (nameEl) nameEl.textContent = custom ? t('{0} (Custom)', t(preset.name)) : t(preset.name)
-  if (swatchesEl) {
-    swatchesEl.innerHTML = [resolved.bg, resolved.surface, resolved.accent]
-      .map(c => `<span class="swatch-dot" style="background:${c}"></span>`)
-      .join('')
-  }
-  for (const btn of document.querySelectorAll<HTMLButtonElement>('.theme-chip[data-preset]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.preset === active && !custom))
   }
 }
 
@@ -879,7 +848,7 @@ function updateChrome(): void {
             : ''
         statusText.textContent = t('Shaders{0}', pct)
       } else {
-        statusText.textContent = t('NV Profile…')
+        statusText.textContent = t('Preparing Shaders')
       }
     } else if (starting) {
       statusDot.classList.add('live')
@@ -907,7 +876,6 @@ function updateChrome(): void {
   if (titleEl) titleEl.innerHTML = getPageTitleHtml()
   if (metaEl) metaEl.textContent = getTopbarSubtitle()
   updateTopbarLiveChip()
-  updatePaletteTrigger()
 
   const quickLaunch = el<HTMLButtonElement>('topbar-launch')
   if (quickLaunch) {
@@ -941,9 +909,6 @@ function updateChrome(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-runtime]')) {
     btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || btn.dataset.unavailable === 'true'
   }
-  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="install-dlss-fg"]')) {
-    btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || !config.paths.larpExe
-  }
 }
 
 /* ============================================================================
@@ -964,7 +929,7 @@ function renderSegmentedHtml(
   disabled = false,
 ): string {
   const label = kind === 'setting' ? definitions.get(key)?.label : launchFields.find(f => f.key === key)?.label
-  if (!isNvidiaGpu() && (key === 'upscaler' || key === 'frame_generator')) {
+  if (key === 'upscaler' || key === 'frame_generator') {
     options = options.filter(option => option.value !== 'dlss')
     if (current === 'dlss') current = 'default'
   }
@@ -1037,7 +1002,7 @@ function isSeriesS(): boolean {
 }
 
 function nativeAvailable(): boolean {
-  return allowsNative(config.launch.console, config.launch.resolution, settingValue('upscaler'), isNvidiaGpu())
+  return allowsNative(config.launch.console, config.launch.resolution, settingValue('upscaler'), false)
 }
 
 // Keep a saved Native preference when changing profile or resolution. Display
@@ -1059,7 +1024,7 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const backend = settingValue('upscaler')
   const opts = ['default', ...choices].map(mode => {
     const label = mode === 'default' ? t('Auto') : formatChoiceLabel(mode)
-    const size = renderDimensions(profile, resolution, mode, backend, isNvidiaGpu())
+    const size = renderDimensions(profile, resolution, mode, backend, false)
     return [mode, size ? `${label} · \u2066${size}\u2069` : label]
   })
   return `
@@ -1082,32 +1047,7 @@ function updateHeroButtons(): void {
 
 function updateHeroLiveReadout(): void {
   updateRadeonTelemetry()
-  updateRadeonPlayCard()
-  const box = el('hero-telemetry')
-  if (!box) return
-  const show = !!process?.active && process.kind === 'play'
-  box.hidden = !show
-  if (!show) return
-
-  const elapsedEl = el('telemetry-elapsed')
-  const fpsEl = el('telemetry-fps')
-  const msEl = el('telemetry-ms')
-  if (elapsedEl) {
-    elapsedEl.textContent = telemetry.startedAt ? formatDuration(Date.now() - telemetry.startedAt) : '00:00'
-  }
-  if (fpsEl) {
-    fpsEl.innerHTML = telemetry.fps != null ? `${telemetry.fps.toFixed(1)}<small>FPS</small>` : '—'
-  }
-  if (msEl) {
-    msEl.innerHTML = telemetry.frameMs != null ? `${telemetry.frameMs.toFixed(1)}<small>${tx('ms')}</small>` : '—'
-    msEl.title = frameMetricTitle(telemetry)
-  }
-  const detailEl = el('telemetry-detail')
-  if (detailEl) {
-    const details = frameMetricDetails(telemetry, t('ms'))
-    detailEl.textContent = details
-    detailEl.hidden = details === ''
-  }
+  updateDashboardTelemetry()
 }
 
 function updateShaderDrawer(): void {
@@ -1223,147 +1163,8 @@ function renderFirstRunSetup(): string {
     </section>`
 }
 
-function renderMfgBannerOnPlay(): string {
-  if (!isNvidiaGpu()) return ''
-  const stack = dlssFgStackState()
-  const fgVal = settingValue('frame_generation')
-  const fgActive = fgVal !== 'default' && fgVal !== 'off'
-  const genVal = settingValue('frame_generator')
-  const usingDlssFg = fgActive && genVal !== 'fsr' && genVal !== 'xess'
-
-  if (!stack.checked) return ''
-
-  if (stack.streamlineReady && stack.mfgReady) {
-    const enabled = config.launch.useMfgUnlocker
-    return `
-      <div class="mfg-inline-bar">
-        <div class="mfg-inline-info">
-          <span class="dot ${enabled ? 'ok' : 'hollow'}"></span>
-          <span>
-            <strong>MFG-Unlocker v1.7.3</strong>
-            <span class="mfg-inline-sub">${
-              enabled
-                ? usingDlssFg
-                  ? t('Active · DLSS Frame Gen unlocked for RTX 20/30/40')
-                  : t('Ready · unlocks DLSS Frame Gen (2×–4×) on RTX 20/30/40')
-                : t('Installed but turned off')
-            }</span>
-          </span>
-        </div>
-        <div class="mfg-inline-actions">
-          ${
-            !usingDlssFg
-              ? `<button type="button" class="btn sm" data-action="apply-best-preset">${tx('Enable DLSS FG 2×')}</button>`
-              : ''
-          }
-          ${renderSwitch('option', 'useMfgUnlocker', 'Toggle built-in MFG-Unlocker', enabled)}
-        </div>
-      </div>`
-  }
-
-  return `
-    <div class="mfg-inline-bar is-missing">
-      <div class="mfg-inline-info">
-        <span class="dot warn"></span>
-        <span>
-          <strong>${tx('Unlock Native DLSS Frame Generation')}</strong>
-          <span class="mfg-inline-sub">${tx('Install Streamline + built-in MFG-Unlocker (RTX 20/30/40) — much cleaner than FSR FG.')}</span>
-        </span>
-      </div>
-      <div class="mfg-inline-actions">
-        <button type="button" class="btn sm primary" data-action="install-dlss-fg">
-          ${icons.download}<span>${tx('Install & Unlock')}</span>
-        </button>
-      </div>
-    </div>`
-}
-
-function renderXessBannerOnPlay(): string {
-  if (!runtimesChecked) return ''
-  const up = settingValue('upscaler')
-  const fg = settingValue('frame_generation')
-  const fgActive = fg !== 'default' && fg !== 'off'
-  const gen = settingValue('frame_generator')
-  const wantsXess = up === 'xess' || (fgActive && gen === 'xess')
-  if (!wantsXess) return ''
-  const missing = packages.some(pkg => pkg.id === 'xess' && pkg.status === 'Missing')
-  if (!missing) return ''
-  const unavailable = !config.paths.larpExe
-  const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
-  return `
-    <div class="mfg-inline-bar is-missing">
-      <div class="mfg-inline-info">
-        <span class="dot warn"></span>
-        <span>
-          <strong>${tx('Intel XeSS 3.0.2 Runtime Required')}</strong>
-          <span class="mfg-inline-sub">${tx('Download verified Intel XeSS SR + Frame Gen + XeLL DLLs in one click.')}</span>
-        </span>
-      </div>
-      <div class="mfg-inline-actions">
-        <button type="button" class="btn sm primary" data-runtime="xess" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
-          ${icons.download}<span>${tx('Install XeSS')}</span>
-        </button>
-      </div>
-    </div>`
-}
-
-function renderQuickGraphicsInner(): string {
-  const up = settingValue('upscaler')
-  const fg = settingValue('frame_generation')
-  const fgOff = fg === 'default' || fg === 'off'
-  const gen = settingValue('frame_generator')
-
-  const row = (label: string, hint: string, control: string): string => `
-      <div class="quick-item">
-        <div class="quick-copy">
-          <span class="quick-label">${esc(label)}</span>
-          <small class="quick-hint">${esc(hint)}</small>
-        </div>
-        <div class="quick-pair">${control}</div>
-      </div>`
-
-  return `
-    <div class="quick-grid">
-      ${row(
-        t('Console profile'),
-        t('Series S uses less video memory. Series X shows more detail.'),
-        renderSegmentedHtml('option', 'console', config.launch.console, [
-          { value: 'series-s', label: 'Series S' },
-          { value: 'series-x', label: 'Series X' },
-        ]),
-      )}
-      ${row(t('Resolution'), t('Size of the game window.'), renderResolutionSelectHtml('quick-resolution'))}
-      ${row(
-        t('Upscaler'),
-        displayChoice('upscaler_mode') !== settingValue('upscaler_mode') && up !== 'off'
-          ? t('DLAA is unavailable with these settings. Using Quality.')
-          : t('Boosts FPS by rendering fewer pixels.'),
-        renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
-          renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
-      )}
-      ${row(
-        t('Frame generation'),
-        !fgOff && gen === 'xess' && !isIntelGpu()
-          ? t('Intel XeSS runs at 2× on NVIDIA/AMD (3×/4× require Intel Arc).')
-          : !fgOff && gen === 'fsr'
-            ? t('AMD FSR inserts 1 generated frame (2×) on any GPU.')
-            : t('Adds extra frames for smoother motion.'),
-        renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
-          renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
-      )}
-      ${row(
-        t('FPS cap'),
-        t('Highest frame rate the game runs at.'),
-        renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
-      )}
-    </div>
-    ${renderXessBannerOnPlay()}
-    ${renderMfgBannerOnPlay()}`
-}
-
 function updateQuickGraphics(): void {
-  const host = el('quick-graphics-body')
-  if (host) replaceContent(host, renderQuickGraphicsInner())
+  if (tab === 'Play' && ready) refreshSettingsViewPreservingFocus()
   updateChrome()
 }
 
@@ -1401,73 +1202,77 @@ function updateFactsBar(): void {
   if (bar) replaceContent(bar, renderFactsBarInner())
 }
 
+function renderShaderWidgets(): string {
+  return `
+    <div class="callout" id="shader-result" hidden>
+      <p class="callout-text" id="shader-result-text" role="status"></p>
+      <button type="button" class="btn sm ghost" data-action="dismiss-shader-result">${tx('Dismiss')}</button>
+    </div>
+    <div class="shader-drawer bento-card" id="shader-drawer" aria-label="${tx('Shader preparation')}" hidden>
+      <div class="shader-drawer-top">
+        <div class="shader-drawer-title"><span class="dot live"></span><span>${tx('Preparing Shaders')}</span><span class="shader-drawer-msg" id="shader-msg">${tx('Starting…')}</span></div>
+        <div class="shader-drawer-right"><span class="shader-pct mono" id="shader-pct">…</span><button type="button" class="btn sm" id="shader-cancel" data-action="stop-process">${tx('Cancel')}</button></div>
+      </div>
+      <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="${tx('Shader preparation progress')}"><div class="progress-fill" id="shader-fill"></div></div>
+      <dl class="shader-counters">
+        <div class="shader-counter"><dt id="shader-counter-label">${tx('Processed')}</dt><dd id="shader-c-translated">—</dd></div>
+        <div class="shader-counter"><dt>${tx('Cached')}</dt><dd id="shader-c-cached">—</dd></div>
+        <div class="shader-counter"><dt>${tx('Pipelines')}</dt><dd id="shader-c-pipelines">—</dd></div>
+        <div class="shader-counter"><dt>${tx('Elapsed')}</dt><dd id="shader-c-elapsed">00:00</dd></div>
+      </dl>
+    </div>`
+}
+
+function dashboardModel(): DashboardModel {
+  const { verified, recommended } = selectedRuntimes()
+  return {
+    config,
+    values,
+    hardware,
+    videoMemory,
+    telemetry,
+    process,
+    starting,
+    stopping,
+    profile: radeonInfo(),
+    runtimeStatus: { checked: runtimesChecked, verified, total: recommended.length },
+    resolutionControl: renderResolutionSelectHtml('dashboard-resolution'),
+    upscalerModeControl: renderUpscalerModeSelectHtml('dashboard-upscaler-mode', settingValue('upscaler') === 'off'),
+    facts: renderFactsBarInner(),
+    shaderDrawer: renderShaderWidgets(),
+    shaderResult: '',
+  }
+}
+
+async function refreshVideoMemory(): Promise<void> {
+  if (!hardware || document.hidden) return
+  try {
+    videoMemory = await invoke<VideoMemory | null>('video_memory_info')
+  } catch {
+    videoMemory = null
+  }
+  updateDashboardTelemetry()
+  const vram = el('radeon-vram-summary')
+  if (vram && tab === 'Radeon') vram.textContent = videoMemory
+    ? `${formatBytes(videoMemory.usedBytes)} / ${formatBytes(videoMemory.budgetBytes)}`
+    : 'N/D'
+}
+
+function startMemoryPolling(): void {
+  if (memoryPollTimer !== undefined) window.clearInterval(memoryPollTimer)
+  void refreshVideoMemory()
+  memoryPollTimer = window.setInterval(() => { void refreshVideoMemory() }, 2000)
+}
+
 function renderPlay(): string {
   if (!ready) {
     return `
-      <div class="play-stack">
+      <div class="play-stack first-run-stack">
         ${renderFirstRunSetup()}
         <footer class="facts-bar" id="play-facts">${renderFactsBarInner()}</footer>
       </div>`
   }
-
-  return `
-    <div class="play-stack">
-      <section class="live-panel" id="hero-telemetry" aria-label="${tx('Live game stats')}" hidden>
-        <div class="live-stat">
-          <span class="live-stat-label">${tx('Frame rate')}</span>
-          <span class="live-stat-val" id="telemetry-fps">—</span>
-        </div>
-        <div class="live-stat">
-          <span class="live-stat-label">${tx('Frame time')}</span>
-          <span class="live-stat-val" id="telemetry-ms">—</span>
-        </div>
-        <div class="live-stat">
-          <span class="live-stat-label">${tx('Session')}</span>
-          <span class="live-stat-val" id="telemetry-elapsed">00:00</span>
-        </div>
-        <div class="live-stat-detail" id="telemetry-detail" hidden></div>
-      </section>
-        <div class="callout" id="shader-result" hidden>
-          <p class="callout-text" id="shader-result-text" role="status"></p>
-          <button type="button" class="btn sm ghost" data-action="dismiss-shader-result">${tx('Dismiss')}</button>
-        </div>
-        <div class="shader-drawer" id="shader-drawer" aria-label="${tx('Shader preparation')}" hidden>
-          <div class="shader-drawer-top">
-            <div class="shader-drawer-title">
-              <span class="dot live"></span>
-              <span>${tx('Preparing Shaders')}</span>
-              <span class="shader-drawer-msg" id="shader-msg">${tx('Starting…')}</span>
-            </div>
-            <div class="shader-drawer-right">
-              <span class="shader-pct" id="shader-pct">…</span>
-              <button type="button" class="btn sm" id="shader-cancel" data-action="stop-process">${tx('Cancel')}</button>
-            </div>
-          </div>
-          <div class="progress-track indeterminate" id="shader-track" role="progressbar" aria-label="${tx('Shader preparation progress')}">
-            <div class="progress-fill" id="shader-fill"></div>
-          </div>
-          <dl class="shader-counters">
-            <div class="shader-counter"><dt id="shader-counter-label">${tx('Processed')}</dt><dd id="shader-c-translated">—</dd></div>
-            <div class="shader-counter"><dt>${tx('Cached')}</dt><dd id="shader-c-cached">—</dd></div>
-            <div class="shader-counter"><dt>${tx('Pipelines')}</dt><dd id="shader-c-pipelines">—</dd></div>
-            <div class="shader-counter"><dt>${tx('Elapsed')}</dt><dd id="shader-c-elapsed">00:00</dd></div>
-          </dl>
-        </div>
-
-      <section class="quick-card" aria-label="${tx('Quick graphics settings')}">
-        <div class="section-head">
-          <h2 class="section-title">${tx('Quick settings')}</h2>
-          <button type="button" class="link-btn" data-jump-settings="graphics">
-            <span>${tx('All settings')}</span>${icons.arrowRight}
-          </button>
-        </div>
-        <div id="quick-graphics-body">${renderQuickGraphicsInner()}</div>
-      </section>
-
-      <div id="radeon-play-slot">${renderRadeonPlayCard()}</div>
-
-      <footer class="facts-bar" id="play-facts">${renderFactsBarInner()}</footer>
-    </div>`
+  return renderDashboard(dashboardModel())
 }
 
 /* ============================================================================
@@ -1481,9 +1286,7 @@ function renderTitleSettingRow(def: Definition): string {
   const dim = getFieldDimState(def.key)
   const id = 'setting-' + def.key
   const desc = dim.disabled && dim.offHint ? dim.offHint
-    : def.key === 'upscaler_mode' && isSeriesS() && !nativeAvailable()
-      ? 'Series S DLAA requires DLSS and a resolution up to 2560×1440.'
-      : friendlyDescriptions[def.key] ?? def.description
+    : radeonSettingDescription(def.key) ?? friendlyDescriptions[def.key] ?? def.description
 
   let controlHtml = ''
   let cellClass = 'setting-control-cell'
@@ -1503,7 +1306,7 @@ function renderTitleSettingRow(def: Definition): string {
   } else if (!isRes && titleSwitchOff[def.key]) {
     controlHtml = renderSwitch('title-switch', def.key, def.label, current === 'on', dim.disabled)
   } else if (!isRes && segmentedTitleControls[def.key]) {
-    const segOptions = def.key === 'frame_generation' ? frameGenerationOptions() : segmentedTitleControls[def.key]
+    const segOptions = visibleSettingOptions(def.key)
     controlHtml = renderSegmentedHtml('setting', def.key, current, segOptions, dim.disabled)
   } else if (!isRes && isBinarySwitchDef(def)) {
     controlHtml = renderSegmentedHtml('setting', def.key, current, automaticSwitchOptions, dim.disabled)
@@ -1573,16 +1376,6 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
     const sdl = runtimesChecked && packages.find(pkg => pkg.id === 'sdl')
     if (sdl && (sdl.missing.includes('SDL3.dll') || sdl.mismatched.includes('SDL3.dll'))) {
       desc += ' ' + t('Check SDL3.dll in Runtimes or in your custom SDL folder.')
-    }
-  }
-
-  if (field.key === 'useMfgUnlocker' && !dim.disabled) {
-    const stack = dlssFgStackState()
-    if (stack.checked) {
-      if (!stack.streamlineReady || !stack.mfgReady) {
-        desc = t('Requires Streamline and the frame generation unlocker.')
-        extraAction = `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>${tx('Install')}</span></button>`
-      }
     }
   }
 
@@ -1711,79 +1504,11 @@ function renderPathSettingRow(key: keyof Paths): string {
 
 function renderFieldByKey(key: string): string {
   const def = definitions.get(key)
+  if (NVIDIA_ONLY_UI_KEYS.has(key)) return ''
   if (def) return renderTitleSettingRow(def)
   const lf = launchFields.find(f => f.key === key)
   if (lf) return renderLaunchFieldRow(lf)
   return ''
-}
-
-function renderUpscalingCallout(): string {
-  const nvidia = isNvidiaGpu()
-  const stack = dlssFgStackState()
-
-  if (!nvidia) {
-    return `
-      <div class="callout" role="note">
-        <div class="callout-body">
-          <span class="callout-icon">${icons.info}</span>
-          <p class="callout-text">
-            ${vendor(hardware) === 'amd' ? tx('Use FSR on Radeon. DLSS requires an NVIDIA RTX card.') : tx('Try FSR Quality with 2× frame generation on AMD or Intel.')}
-          </p>
-        </div>
-        <div class="callout-actions">
-          <button type="button" class="btn sm primary" data-action="apply-best-preset">${tx('Apply FSR 2× Setup')}</button>
-        </div>
-      </div>`
-  }
-
-  const needsInstall = stack.checked && (!stack.streamlineReady || !stack.mfgReady)
-  return `
-    <div class="callout" role="note">
-      <div class="callout-body">
-        <span class="callout-icon">${icons.spark}</span>
-        <p class="callout-text">
-          ${t('Use DLSS frame generation for smoother motion on RTX cards.')}
-        </p>
-      </div>
-      <div class="callout-actions">
-        ${
-          needsInstall
-            ? `<button type="button" class="btn sm primary" data-action="install-dlss-fg">${icons.download}<span>${tx('Install DLSS FG + MFG')}</span></button>`
-            : ''
-        }
-        <button type="button" class="btn sm ${needsInstall ? '' : 'primary'}" data-action="apply-best-preset">${tx('Apply RTX preset')}</button>
-      </div>
-    </div>`
-}
-
-function renderDlssRuntimeCallouts(): string {
-  if (!runtimesChecked) return ''
-  const dlssAvailable = !getFieldDimState('dlssInt8').disabled
-  const fg = settingValue('frame_generation')
-  const fgActive = fg !== 'default' && fg !== 'off'
-  const wantsXess = settingValue('upscaler') === 'xess' || (fgActive && settingValue('frame_generator') === 'xess')
-  const features = [
-    { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
-    { enabled: dlssAvailable && settingValue('ray_reconstruction') === 'on', id: 'dlss-rr', label: t('DLSS Ray Reconstruction') },
-    { enabled: dlssAvailable && config.launch.dlssInt8 !== 'off', id: 'dlss-int8', label: t('DLSS INT8 Accelerator') },
-  ]
-  const unavailable = !config.paths.larpExe
-  const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
-  return features
-    .filter(({ enabled, id }) => enabled && packages.some(pkg => pkg.id === id && pkg.status === 'Missing'))
-    .map(({ id, label }) => `
-      <div class="callout" role="note">
-        <div class="callout-body">
-          <span class="callout-icon">${icons.info}</span>
-          <p class="callout-text">${tx('Install {0} to use this option.', label)}</p>
-        </div>
-        <div class="callout-actions">
-          <button type="button" class="btn sm primary" data-runtime="${esc(id)}" data-unavailable="${unavailable}"${disabled ? ' disabled' : ''}>
-            ${icons.download}<span>${tx('Install {0}', label)}</span>
-          </button>
-        </div>
-      </div>`)
-    .join('')
 }
 
 function formatKeyLabel(token: string): string {
@@ -2055,7 +1780,6 @@ async function reloadAfterLegacyMigration(next: Config, _report: LegacyMigration
   pathStates.shaderReplace = { state: 'optional', detail: 'Checking…' }
   pathStates.modsDir = { state: 'optional', detail: 'Checking…' }
   notice = undefined
-  paletteOpen = false
   lastSaveFailure = undefined
 
   const preference = await setLanguage(config.language, boot.systemLanguage)
@@ -2090,7 +1814,6 @@ async function showLegacyMigration(): Promise<void> {
     return
   }
   capturingBind = null
-  paletteOpen = false
   // Detection itself depends on data/cache paths, so settle path edits first.
   await flushPendingWrites()
   await openLegacyMigrationDialog({
@@ -2132,22 +1855,6 @@ function commitCapturedKey(token: string): void {
 }
 
 function renderAppearanceSection(): string {
-  const active = detectActivePreset(config.theme)
-  const custom = hasCustomTokenOverrides(config.theme)
-  const preset = getPreset(active)
-  const resolved = resolveEffectiveTokens(config.theme)
-  const chips = PALETTE_PRESETS.map(p => {
-    const pressed = p.id === active && !custom
-    return `<button type="button" class="theme-chip" data-preset="${p.id}" aria-pressed="${pressed}" title="${tx(p.tagline)}">
-      <span class="theme-chip-dots" aria-hidden="true">
-        <span style="background:${p.tokens.bg}"></span>
-        <span style="background:${p.tokens.surface}"></span>
-        <span style="background:${p.tokens.accent}"></span>
-      </span>
-      <span>${tx(p.name)}</span>
-    </button>`
-  }).join('')
-
   const currentLang = config.language
   const langSelectHtml = `
     <div class="select-wrap">
@@ -2156,56 +1863,21 @@ function renderAppearanceSection(): string {
       </select>
       <span class="select-chevron">${icons.chevron}</span>
     </div>`
-
   return `
     <div class="adv-section">
       <h3 class="adv-section-title">${esc(t('Appearance & Language'))}</h3>
       <div class="flat-rows">
         <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-label-row">
-              <label class="setting-label" for="launcher-language">${esc(t('Launcher Language'))}</label>
-            </div>
-            <p class="setting-desc">${esc(t('System Default follows Windows.'))}</p>
-          </div>
+          <div class="setting-info"><label class="setting-label" for="launcher-language">${esc(t('Launcher Language'))}</label><p class="setting-desc">${esc(t('System Default follows Windows.'))}</p></div>
           <div class="setting-control-cell wide">${langSelectHtml}</div>
         </div>
         <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-label-row">
-              <span class="setting-label">${esc(t('Interface size'))}</span>
-            </div>
-            <p class="setting-desc">${esc(t('Auto scales text and controls to fit the window.'))}</p>
-          </div>
+          <div class="setting-info"><span class="setting-label">${esc(t('Interface size'))}</span><p class="setting-desc">${esc(t('Auto scales text and controls to fit the window.'))}</p></div>
           <div class="setting-control-cell">${renderUiScaleControl()}</div>
         </div>
         <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-label-row">
-              <span class="setting-label">${esc(t('Color Theme'))}</span>
-            </div>
-            <p class="setting-desc">${esc(t('Changes colors in the launcher and game overlays.'))}</p>
-          </div>
-          <div class="setting-control-cell">
-            <div class="theme-presets-inline" role="group" aria-label="${tx('Color Theme')}">${chips}</div>
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <div class="setting-label-row">
-              <span class="setting-label">${esc(t('Palette Studio'))}</span>
-            </div>
-            <p class="setting-desc">${esc(t('Customize individual colors.'))}</p>
-          </div>
-          <div class="setting-control-cell">
-            <button type="button" class="palette-trigger" id="palette-trigger"
-              data-action="open-palette" aria-haspopup="dialog" aria-expanded="${paletteOpen}" aria-controls="palette-drawer">
-              <span class="swatch-trio" id="palette-trigger-swatches" aria-hidden="true">
-                ${[resolved.bg, resolved.surface, resolved.accent].map(c => `<span class="swatch-dot" style="background:${c}"></span>`).join('')}
-              </span>
-              <span id="palette-trigger-name">${esc(custom ? t('{0} (Custom)', t(preset.name)) : t(preset.name))}</span>
-            </button>
-          </div>
+          <div class="setting-info"><span class="setting-label">Obsidian / Crimson</span><p class="setting-desc">${esc(t('The RAZKA Radeon Edition visual identity.'))}</p></div>
+          <div class="setting-control-cell appearance-palette-preview"><span>#09090B</span><span>#121215</span><span style="color:#FF3B4E">#FF3B4E</span></div>
         </div>
       </div>
     </div>`
@@ -2425,7 +2097,7 @@ function replaceContent(host: HTMLElement, html: string): void {
 function drawSettingsTabContent(): void {
   const host = el('settings-content')
   if (!host) return
-  if (settingsTab === 'radeon' && !radeonInfo().isAmd) settingsTab = 'graphics'
+  if (settingsTab === 'radeon') settingsTab = 'graphics'
 
   // Update underline tabs active state
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-settings-tab]')) {
@@ -2438,12 +2110,7 @@ function drawSettingsTabContent(): void {
   // Update Reset Tab button label/visibility
   const resetBtn = el<HTMLButtonElement>('reset-tab-btn')
   if (resetBtn) {
-    resetBtn.hidden = settingsTab === 'game' || settingsTab === 'radeon'
-  }
-
-  if (settingsTab === 'radeon') {
-    replaceContent(host, renderRadeonTab())
-    return
+    resetBtn.hidden = settingsTab === 'game'
   }
 
   if (settingsTab === 'graphics') {
@@ -2461,10 +2128,7 @@ function drawSettingsTabContent(): void {
   }
 
   if (settingsTab === 'upscaling') {
-    replaceContent(host, `
-      ${renderUpscalingCallout()}
-      ${renderDlssRuntimeCallouts()}
-      <div class="flat-rows">${upscalingTabFields.map(renderFieldByKey).join('')}</div>`)
+    replaceContent(host, `<div class="flat-rows">${upscalingTabFields.map(renderFieldByKey).join('')}</div>`)
     return
   }
 
@@ -2519,17 +2183,7 @@ function drawSettingsTabContent(): void {
               </button>
             </div>
           </div>
-          ${isNvidiaGpu() ? `<div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-label-row">
-                <span class="setting-label">${tx('NVIDIA Driver Shader Profile')}</span>
-              </div>
-              <p class="setting-desc">${tx('Changes NVIDIA driver settings. May ask for administrator approval.')}</p>
-            </div>
-            <div class="setting-control-cell">
-              <button type="button" class="btn sm" data-process="profile">${icons.spark}<span>${tx('Apply NV Profile')}</span></button>
-            </div>
-          </div>` : ''}
+
         </div>
       </div>`)
     updateChrome()
@@ -2546,6 +2200,7 @@ function drawSettingsTabContent(): void {
 
   const filterKeys = (keys: string[], groupLabel: string, searchAliases: string): string =>
     keys
+      .filter(key => !NVIDIA_ONLY_UI_KEYS.has(key))
       .map(key => {
         const def = definitions.get(key)
         if (def && matches(groupLabel, searchAliases, key, def.label, def.description, friendlyDescriptions[key] ?? '', ...(segmentedTitleControls[key] ?? []).map(item => item.label), ...def.choices, ...def.choices.map(formatChoiceLabel))) {
@@ -2562,10 +2217,10 @@ function drawSettingsTabContent(): void {
 
   const engineHtml = filterKeys(advancedEngineFields, 'Engine & Performance Tuning', 'engine performance tuning')
   const overridesHtml =
-    filterKeys(advancedOverrideFields, 'Overrides & Entitlements', 'overrides entitlements mfg unlocker') +
+    filterKeys(advancedOverrideFields, 'Overrides & Entitlements', 'overrides entitlements game packs') +
     (matches('shader replacements folder override', 'shaderReplace', t('Shader Replacements Folder')) ? renderPathSettingRow('shaderReplace') : '')
 
-  const advancedDefs = [...definitions.values()].filter(def => def.advanced)
+  const advancedDefs = [...definitions.values()].filter(def => def.advanced && !NVIDIA_ONLY_UI_KEYS.has(def.key))
   let untestedCount = 0
   const untestedGroupsHtml = advancedGroups
     .map(group => {
@@ -2585,7 +2240,7 @@ function drawSettingsTabContent(): void {
   if (engineHtml) {
     sections += `
       <div class="adv-section">
-        <h3 class="adv-section-title">${tx('DLSS and performance')}</h3>
+        <h3 class="adv-section-title">${tx('Advanced')}</h3>
         <div class="flat-rows">${engineHtml}</div>
       </div>`
   }
@@ -2662,87 +2317,23 @@ function renderSettings(): string {
  * ============================================================================ */
 
 function visibleSettingsTabs(): { id: SettingsTab; label: string }[] {
-  return settingsTabs.filter(item => item.id !== 'radeon' || radeonInfo().isAmd)
-}
-
-function radeonArchitectureLabel(profile: RadeonProfile): string {
-  switch (profile.architecture) {
-    case 'rdna4': return 'RDNA 4'
-    case 'rdna3': return 'RDNA 3'
-    case 'rdna2': return 'RDNA 2'
-    case 'rdna1': return 'RDNA'
-    default: return t('Radeon GPU')
-  }
-}
-
-function radeonFeatureDescription(id: string): string {
-  switch (id) {
-    case 'fsr4':
-      return t('Select FSR as the upscaler: RAZKA negotiates FSR 4 ML on RDNA 4 when the FidelityFX runtime offers it, and falls back to FSR 3.1 otherwise.')
-    case 'shaders':
-      return t('DXIL shaders compiled with native FP16 and WMMA matrix instructions for RDNA 4 AI accelerators.')
-    case 'rebar':
-      return t('Resizable BAR lets RAZKA stream textures and shaders straight into VRAM. Enable Above 4G Decoding and ReBAR / Smart Access Memory in the BIOS.')
-    case 'fg':
-      return t('Up to 8× at the layer (7 generated frames per real frame). Real backend limits apply: FSR is 2×, XeSS is 2× off Intel Arc, DLSS follows Streamline.')
-    case 'antilag2':
-      return t('Cuts input lag in the driver. Recommended with frame generation: start from 60+ real FPS before adding generated frames.')
-    case 'afmf':
-      return t('Driver-level Fluid Motion Frames for DX11/DX12 games. Do not stack AFMF with in-game frame generation.')
-    case 'chill':
-      return t('Caps the frame rate to save power and lower temperatures when extra FPS is unnecessary.')
-    case 'boost':
-      return t('Dynamically lowers resolution during fast camera motion to sustain frame rates.')
-    default:
-      return ''
-  }
-}
-
-function radeonFeatureStatus(id: string, locked: boolean): { text: string; tone: 'ok' | 'warn' | 'muted' } {
-  if (locked) return { text: t('Requires RX 9000'), tone: 'muted' }
-  switch (id) {
-    case 'fsr4':
-      return settingValue('upscaler') === 'fsr'
-        ? { text: t('FSR upscaler selected'), tone: 'ok' }
-        : { text: t('Select the FSR upscaler'), tone: 'warn' }
-    case 'fg': {
-      const mult = fgRateToMultiplier(settingValue('frame_generation'))
-      return mult > 0
-        ? { text: t('{0} enabled', `${mult}×`), tone: 'ok' }
-        : { text: t('Off'), tone: 'muted' }
-    }
-    case 'shaders':
-      return { text: t('Automatic'), tone: 'ok' }
-    case 'rebar':
-      return { text: t('BIOS + driver'), tone: 'warn' }
-    default:
-      return { text: t('Driver controlled'), tone: 'muted' }
-  }
+  return settingsTabs.filter(item => item.id !== 'radeon')
 }
 
 function renderRadeonTelemetryInner(): string {
   const running = !!process?.active && process.kind === 'play'
   const fps = running && telemetry.fps != null ? `${telemetry.fps.toFixed(1)}<small>FPS</small>` : '—'
-  const ms = running && telemetry.frameMs != null
-    ? `${telemetry.frameMs.toFixed(1)}<small>${tx('ms')}</small>`
-    : '—'
+  const low = running && telemetry.p99Ms ? `${(1000 / telemetry.p99Ms).toFixed(0)}<small>FPS</small>` : '—'
+  const ms = running && telemetry.frameMs != null ? `${telemetry.frameMs.toFixed(1)}<small>${tx('ms')}</small>` : '—'
   const details = running ? frameMetricDetails(telemetry, t('ms')) : ''
   return `
     <div class="radeon-telemetry-grid">
-      <div class="radeon-metric">
-        <span class="radeon-metric-label">${tx('Frame rate')}</span>
-        <span class="radeon-metric-value" id="radeon-fps">${fps}</span>
-      </div>
-      <div class="radeon-metric">
-        <span class="radeon-metric-label">${tx('Frame time')}</span>
-        <span class="radeon-metric-value" id="radeon-ms" title="${esc(running ? frameMetricTitle(telemetry) : '')}">${ms}</span>
-      </div>
-      <div class="radeon-metric">
-        <span class="radeon-metric-label">${tx('Session')}</span>
-        <span class="radeon-metric-value" id="radeon-elapsed">${running && telemetry.startedAt ? formatDuration(Date.now() - telemetry.startedAt) : '00:00'}</span>
-      </div>
+      <div class="radeon-metric"><span class="radeon-metric-label">${tx('Frame rate')}</span><span class="radeon-metric-value" id="radeon-fps">${fps}</span></div>
+      <div class="radeon-metric"><span class="radeon-metric-label">1% LOW · P99</span><span class="radeon-metric-value" id="radeon-low">${low}</span></div>
+      <div class="radeon-metric"><span class="radeon-metric-label">${tx('Frame time')}</span><span class="radeon-metric-value" id="radeon-ms" title="${esc(running ? frameMetricTitle(telemetry) : '')}">${ms}</span></div>
+      <div class="radeon-metric"><span class="radeon-metric-label">${tx('Session')}</span><span class="radeon-metric-value" id="radeon-elapsed">${running && telemetry.startedAt ? formatDuration(Date.now() - telemetry.startedAt) : '00:00'}</span></div>
     </div>
-    <p class="radeon-telemetry-detail" id="radeon-detail"${details ? '' : ' hidden'}>${esc(details)}</p>
+    <p class="radeon-telemetry-detail mono" id="radeon-detail"${details ? '' : ' hidden'}>${esc(details)}</p>
     <p class="radeon-telemetry-hint">${running
       ? tx('Live from the RAZKA present-interval telemetry. Press F9 in game for the performance overlay.')
       : tx('Launch the game to stream live FPS, frame time, CPU/GPU times and P95/P99 frame times here.')}</p>`
@@ -2753,148 +2344,89 @@ function updateRadeonTelemetry(): void {
   if (host) replaceContent(host, renderRadeonTelemetryInner())
 }
 
-function renderRadeonTab(): string {
-  const profile = radeonInfo()
-  const arch = radeonArchitectureLabel(profile)
-  const vram = profile.vramGb != null ? formatBytes(hardware?.vramBytes ?? 0) : ''
-  const facts: [string, string][] = [
-    [t('Architecture'), arch + (profile.isRdna4 ? ' · GFX12' : '')],
-  ]
-  if (profile.chip) facts.push(['Chip', profile.chip === 'navi48' ? 'Navi 48' : 'Navi 44'])
-  if (profile.gfx) facts.push([t('Graphics core'), profile.gfx])
-  if (vram) facts.push([t('VRAM'), vram])
-  if (hardware?.logicalCores) facts.push(['CPU', t('{0} threads', hardware.logicalCores)])
+function updateDashboardTelemetry(): void {
+  if (tab !== 'Play' || !ready) return
+  const model = dashboardModel()
+  const gpu = el('gpu-telemetry-body')
+  if (gpu) replaceContent(gpu, renderGpuTelemetry(model))
+  const latency = el('upscaling-latency')
+  if (latency) replaceContent(latency, renderUpscalingLatency(model))
+}
 
-  const presets: { id: RadeonPresetId; title: string; detail: string }[] = [
-    { id: 'rdna4Performance', title: 'RDNA 4 Performance', detail: 'FSR Balanced + 2× Frame Gen + RCAS' },
-    { id: 'balanced', title: 'Balanced', detail: 'FSR Quality + RCAS, native frame pacing' },
-    { id: 'lowLatency', title: 'Low Latency', detail: 'FSR Quality, FG Off + Anti-Lag 2' },
-  ]
+function updateRadeonPlaySlot(): void {
+  if (tab === 'Play') refreshSettingsViewPreservingFocus()
+}
 
-  const features = radeonFeatureViews(profile).map(view => {
-    const status = radeonFeatureStatus(view.id, view.locked)
-    const scope = view.scope === 'runtime' ? t('RAZKA runtime')
-      : view.scope === 'driver' ? t('Radeon driver')
-      : t('Runtime + driver')
-    return `
-      <article class="radeon-feature${view.locked ? ' is-locked' : ''}">
-        <div class="radeon-feature-top">
-          <h4 class="radeon-feature-name">${esc(t(view.name))}</h4>
-          <span class="radeon-scope">${esc(scope)}</span>
-        </div>
-        <p class="radeon-feature-desc">${esc(radeonFeatureDescription(view.id))}</p>
-        <div class="radeon-feature-foot">
-          <span class="radeon-status ${status.tone}"><span class="dot ${status.tone === 'ok' ? 'ok' : status.tone === 'warn' ? 'warn' : 'hollow'}"></span>${esc(status.text)}</span>
-          ${view.scope === 'driver' ? `<span class="radeon-driver-note">${tx('Set in AMD Software: Adrenalin Edition')}</span>` : ''}
-        </div>
-      </article>`
-  }).join('')
+function updateRadeonPlayCard(): void {
+  updateDashboardTelemetry()
+}
 
-  return `
-    <div class="radeon-center">
-      <section class="radeon-hero${profile.isRdna4 ? ' is-rdna4' : ''}" aria-label="${tx('Radeon Control Center')}">
-        <div class="radeon-hero-head">
-          <span class="radeon-mark" aria-hidden="true">R</span>
-          <div class="radeon-hero-title">
-            <span class="radeon-eyebrow">${tx('Radeon Control Center')}</span>
-            <h3 class="radeon-gpu-name">${esc(hardware?.gpu ?? t('Radeon GPU'))}</h3>
-          </div>
-          <span class="radeon-arch-badge">${esc(arch)}</span>
-        </div>
-        <p class="radeon-hero-desc">${profile.isRdna4
-          ? tx('Native RDNA 4 path unlocked: FSR 4 ML negotiation, WMMA / native FP16 shaders and ReBAR zero-copy uploads.')
-          : tx('Radeon path active: FSR upscaling, frame generation and shader fast paths. FSR 4 ML and WMMA require an RX 9000 (RDNA 4) GPU.')}</p>
-        <dl class="radeon-facts">
-          ${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}
-        </dl>
-      </section>
+function xessRuntimeVerified(): boolean {
+  return packages.some(pkg => pkg.id === 'xess' && pkg.status === 'Verified')
+}
 
-      <section class="radeon-panel radeon-telemetry" aria-label="${tx('Live FPS telemetry')}">
-        <div class="section-head">
-          <h3 class="adv-section-title">${tx('Live FPS telemetry')}</h3>
-          <span class="radeon-live-pill${process?.active && process.kind === 'play' ? ' live' : ''}"><span class="dot ${process?.active && process.kind === 'play' ? 'live' : 'hollow'}"></span>${process?.active && process.kind === 'play' ? tx('Live') : tx('Idle')}</span>
-        </div>
-        <div id="radeon-telemetry-body">${renderRadeonTelemetryInner()}</div>
-      </section>
-
-      <section class="radeon-panel" aria-label="${tx('Radeon presets')}">
-        <h3 class="adv-section-title">${tx('Radeon presets')}</h3>
-        <div class="radeon-presets">
-          ${presets.map(p => `
-            <button type="button" class="radeon-preset" data-action="apply-radeon-preset" data-radeon-preset="${p.id}">
-              <span class="radeon-preset-title">${esc(t(p.title))}</span>
-              <span class="radeon-preset-detail">${esc(t(p.detail))}</span>
-              <span class="radeon-preset-cta">${tx('Apply preset')}${icons.arrowRight}</span>
-            </button>`).join('')}
-        </div>
-      </section>
-
-      <section class="radeon-panel" aria-label="${tx('AMD technologies')}">
-        <h3 class="adv-section-title">${tx('AMD technologies')}</h3>
-        <p class="radeon-honesty">${tx('RAZKA runtime features apply automatically; Radeon driver features are configured in AMD Software (Adrenalin) and are reported here, never faked.')}</p>
-        <div class="radeon-feature-grid">${features}</div>
-      </section>
-    </div>`
+function renderRadeonView(): string {
+  return renderRadeonCenter({
+    config,
+    values,
+    hardware,
+    videoMemory,
+    profile: radeonInfo(),
+    nativeAvailable: nativeAvailable(),
+    xessVerified: xessRuntimeVerified(),
+    telemetryPanel: renderRadeonTelemetryInner(),
+  })
 }
 
 function applyRadeonPreset(id: RadeonPresetId): void {
+  if (!RADEON_PRESET_IDS.includes(id) || updateInstalling) return
   const preset = radeonPreset(id, radeonInfo())
+  Object.assign(config.launch, preset.launch)
+  Object.assign(config.radeon, preset.guide)
   for (const [key, value] of Object.entries(preset.settings)) {
-    if (!definitions.has(key)) continue
     if (value === 'default') delete values[key]
     else values[key] = value
     pendingSettingWrites[key] = value
   }
-  const label = id === 'rdna4Performance' ? 'RDNA 4 Performance' : id === 'lowLatency' ? 'Low Latency' : 'Balanced'
-  void flushSettingWrites(t('Radeon preset applied: {0}', t(label)))
+  settingsRequest++
+  void saveConfig().catch(() => undefined)
+  void flushSettingWrites(t('Radeon preset applied: {0}', t(preset.name)))
   refreshSettingsViewPreservingFocus()
 }
 
-function renderRadeonPlayCardInner(): string {
-  const profile = radeonInfo()
-  const running = !!process?.active && process.kind === 'play'
-  const fps = running && telemetry.fps != null ? telemetry.fps.toFixed(0) : null
-  const highlights = profile.isRdna4
-    ? ['FSR 4 ML', 'WMMA / FP16', 'ReBAR', 'Anti-Lag 2']
-    : ['FSR', 'Frame Gen', 'Anti-Lag 2', 'AFMF 2.1']
-  return `
-    <div class="radeon-strip-left">
-      <span class="radeon-mark sm" aria-hidden="true">R</span>
-      <div class="radeon-strip-text">
-        <span class="radeon-strip-title">${esc(profile.model ?? compactGpuName(hardware?.gpu))}
-          <span class="radeon-strip-arch">${esc(radeonArchitectureLabel(profile))}</span>
-        </span>
-        <span class="radeon-strip-tags">${highlights.map(h => `<span>${esc(h)}</span>`).join('')}</span>
-      </div>
-    </div>
-    <div class="radeon-strip-right">
-      <span class="radeon-strip-fps"${fps ? '' : ' hidden'}><b>${fps ?? '—'}</b> FPS</span>
-      <button type="button" class="btn sm radeon-open" data-jump-settings="radeon">${tx('Radeon Control Center')}${icons.arrowRight}</button>
-    </div>`
+function selectFsrVersion(version: FsrVersion): void {
+  config.launch.fsrVersion = version
+  saveTitleSetting('upscaler', 'fsr')
+  void saveConfig(`FSR · ${version === 'auto' ? t('Auto') : version}`).catch(() => undefined)
+  refreshSettingsViewPreservingFocus()
 }
 
-function renderRadeonPlayCard(): string {
-  if (!radeonInfo().isAmd) return ''
-  return `<section class="radeon-strip${radeonInfo().isRdna4 ? ' is-rdna4' : ''}" id="radeon-play-card" aria-label="${tx('Radeon Control Center')}">${renderRadeonPlayCardInner()}</section>`
+function selectFrameGeneration(value: string): void {
+  if (settingValue('upscaler') === 'off') saveTitleSetting('upscaler', 'fsr')
+  saveTitleSetting('frame_generator', 'fsr')
+  saveTitleSetting('frame_generation', value)
+  refreshSettingsViewPreservingFocus()
 }
 
-/** Full (re)render on hardware detection only; never during the live tick. */
-function updateRadeonPlaySlot(): void {
-  const slot = el('radeon-play-slot')
-  if (slot) replaceContent(slot, renderRadeonPlayCard())
+function selectRadeonQuality(value: string): void {
+  if (value === 'native' && config.launch.console !== 'series-x') {
+    config.launch.console = 'series-x'
+    void saveConfig().catch(() => undefined)
+  }
+  saveTitleSetting('upscaler', 'fsr')
+  saveTitleSetting('upscaler_mode', value)
+  refreshSettingsViewPreservingFocus()
 }
 
-/** Per-tick update touches only the FPS readout so button focus is preserved. */
-function updateRadeonPlayCard(): void {
-  const card = el('radeon-play-card')
-  if (!card) return
-  const running = !!process?.active && process.kind === 'play'
-  const fps = running && telemetry.fps != null ? telemetry.fps.toFixed(0) : null
-  const readout = card.querySelector<HTMLElement>('.radeon-strip-fps')
-  if (!readout) return
-  readout.hidden = fps == null
-  const value = readout.querySelector('b')
-  if (value && fps != null && value.textContent !== fps) value.textContent = fps
+function updateRadeonGuide(key: string, value: boolean | number, defer = false): void {
+  const guide = config.radeon
+  if (key === 'antiLag2' || key === 'chill' || key === 'boost') guide[key] = Boolean(value)
+  else if (key === 'chillMin' || key === 'chillMax') guide[key] = Math.round(Number(value) / 5) * 5
+  guide.chillMin = Math.min(235, Math.max(30, guide.chillMin))
+  guide.chillMax = Math.min(300, Math.max(guide.chillMin + 5, guide.chillMax))
+  if (key === 'chillMax' && guide.chillMax <= guide.chillMin) guide.chillMin = guide.chillMax - 5
+  if (defer) scheduleColorSave()
+  else void saveConfig().catch(() => undefined)
 }
 
 function syncSliderInPlace(key: string): void {
@@ -2916,17 +2448,28 @@ function syncSliderInPlace(key: string): void {
 }
 
 function refreshSettingsViewPreservingFocus(): void {
-  if (tab === 'Play') {
-    updateQuickGraphics()
+  if (tab !== 'Play' && tab !== 'Radeon') {
+    if (tab === 'Settings') drawSettingsTabContent()
     return
   }
-  if (tab !== 'Settings') return
-  drawSettingsTabContent()
+  const active = document.activeElement as HTMLElement | null
+  const id = active?.id
+  const fsr = active?.dataset.fsrVersion
+  const fg = active?.dataset.fgRate
+  const preset = active?.dataset.radeonPreset
+  const quality = active?.dataset.radeonQuality
+  const scroll = el('canvas')?.scrollTop ?? 0
+  renderPane()
+  const next = id ? el(id)
+    : fsr ? document.querySelector<HTMLElement>(`[data-fsr-version="${CSS.escape(fsr)}"]`)
+    : fg ? document.querySelector<HTMLElement>(`[data-fg-rate="${CSS.escape(fg)}"]`)
+    : preset ? document.querySelector<HTMLElement>(`[data-radeon-preset="${CSS.escape(preset)}"]`)
+    : quality ? document.querySelector<HTMLElement>(`[data-radeon-quality="${CSS.escape(quality)}"]`)
+    : null
+  next?.focus({ preventScroll: true })
+  const canvas = el('canvas')
+  if (canvas) canvas.scrollTop = scroll
 }
-
-/* ============================================================================
- * RUNTIMES VIEW
- * ============================================================================ */
 
 function runtimeFolderFor(pkg: Package): string {
   const root = larpRootDir()
@@ -3030,9 +2573,11 @@ function renderRuntimes(): string {
           <button type="button" class="btn sm" data-open-runtime-folder="" ${!root ? 'disabled' : ''}>
             ${icons.folder}<span>${tx('Open Folder')}</span>
           </button>
-          <button type="button" class="btn primary" data-runtime="all" data-unavailable="${!canInstallAll}">
-            ${icons.download}<span>${pending.length ? tx('Install recommended') : recommended.length && runtimesChecked ? tx('All recommended runtimes are verified.') : tx('Checking runtimes…')}</span>
-          </button>
+          ${pending.length
+            ? `<button type="button" class="btn primary" data-runtime="all" data-unavailable="${!canInstallAll}">${icons.download}<span>${tx('Install recommended')}</span></button>`
+            : recommended.length && runtimesChecked
+              ? `<span class="runtime-verified-note" role="status">${icons.check}<span>${tx('All recommended runtimes are verified.')}</span></span>`
+              : `<button type="button" class="btn" data-runtime="all" disabled>${icons.refresh}<span>${tx('Checking runtimes…')}</span></button>`}
         </div>
       </section>
 
@@ -3092,53 +2637,17 @@ function drawRuntimeProgress(): void {
  * ============================================================================ */
 
 function filteredLogs(): StoredLogLine[] {
-  if (logFilter === 'all') return logLines
-  return logLines.filter(line => line.category === logFilter)
-}
-
-function logFilterCounts(): { all: number; game: number; shaders: number } {
-  let game = 0
-  let shaders = 0
-  for (const line of logLines) {
-    if (line.category === 'shaders') shaders++
-    else game++
-  }
-  return { all: logLines.length, game, shaders }
-}
-
-function formatPlainLog(line: StoredLogLine): string {
-  return `[${line.timestamp}] [${line.source}] ${line.text}\n`
-}
-
-function createLogRowElement(line: StoredLogLine): HTMLDivElement {
-  const row = document.createElement('div')
-  row.className = 'log-row'
-  row.dataset.source = line.source
-
-  const time = document.createElement('span')
-  time.className = 'log-time'
-  time.textContent = line.timestamp
-
-  const src = document.createElement('span')
-  src.className = 'log-src'
-  src.textContent = line.source === 'stdout' ? 'OUT' : line.source === 'stderr' ? 'ERR' : 'SYS'
-
-  const msg = document.createElement('span')
-  msg.className = 'log-msg'
-  msg.textContent = line.text
-
-  row.append(time, src, msg)
-  return row
+  return filterLogs(logLines, logFilter, logSearch)
 }
 
 function updateConsoleFilterCounts(): void {
-  const counts = logFilterCounts()
-  const cAll = el('log-count-all')
-  const cGame = el('log-count-game')
-  const cShaders = el('log-count-shaders')
-  if (cAll) cAll.textContent = String(counts.all)
-  if (cGame) cGame.textContent = String(counts.game)
-  if (cShaders) cShaders.textContent = String(counts.shaders)
+  const counts = consoleCounts(logLines)
+  for (const key of ['all', 'info', 'warn', 'error', 'shaders'] as const) {
+    const node = el('log-count-' + key)
+    if (node) node.textContent = String(counts[key])
+  }
+  const visible = el('console-visible-count')
+  if (visible) visible.textContent = `${filteredLogs().length.toLocaleString()} / ${counts.all.toLocaleString()}`
   if (tab === 'Console') {
     const meta = el('topbar-meta')
     if (meta) meta.textContent = getTopbarSubtitle()
@@ -3146,209 +2655,34 @@ function updateConsoleFilterCounts(): void {
 }
 
 function renderConsole(): string {
-  const counts = logFilterCounts()
-  return `
-    <div class="console-shell">
-      <div class="console-toolbar">
-        ${renderChoices('log-filter', 'console', 'Console output filter', logFilter, [
-          { value: 'all', label: 'All', count: counts.all },
-          { value: 'game', label: 'Game', count: counts.game },
-          { value: 'shaders', label: 'Shaders', count: counts.shaders },
-        ])}
-        <div class="console-actions">
-          <label class="console-autoscroll">
-            ${tx('Auto-scroll')}
-            ${renderSwitch('autoscroll', 'console', 'Auto-scroll', autoScroll)}
-          </label>
-          <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>${tx('Copy')}</span></button>
-          <button type="button" class="btn sm" data-action="clear-logs">${tx('Clear')}</button>
-          <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>${tx('Open Logs Folder')}</span></button>
-        </div>
-      </div>
-      <div class="console-surface">
-        <div class="console-output" id="log-console" role="log" aria-label="${tx('Process output')}" tabindex="0"></div>
-        <button type="button" class="btn sm primary jump-latest" id="jump-latest" data-action="jump-latest" hidden>${tx('Jump to latest')}</button>
-      </div>
-    </div>`
+  return renderConsoleView({ lines: logLines, filter: logFilter, query: logSearch, autoScroll })
 }
 
 function appendConsoleLines(lines: StoredLogLine[], reset = false): void {
   const output = el('log-console')
   if (!output) return
-
-  const matching = logFilter === 'all' ? lines : lines.filter(l => l.category === logFilter)
-
+  const matching = filterLogs(lines, logFilter, logSearch)
   if (reset) {
     output.replaceChildren()
     if (!matching.length) {
-      output.innerHTML = `<div class="console-empty">${tx('No logs yet. Start the game or prepare shaders.')}</div>`
+      output.innerHTML = `<div class="console-empty">${tx(emptyConsoleMessage(logLines.length > 0))}</div>`
+      updateConsoleFilterCounts()
       return
     }
   } else {
-    if (!matching.length) return
-    const empty = output.querySelector('.console-empty')
-    if (empty) empty.remove()
+    if (!matching.length) { updateConsoleFilterCounts(); return }
+    output.querySelector('.console-empty')?.remove()
   }
-
   const fragment = document.createDocumentFragment()
   for (const line of matching) fragment.append(createLogRowElement(line))
   output.append(fragment)
-
-  while (output.childElementCount > MAX_LOG_LINES) {
-    output.firstElementChild?.remove()
-  }
-
+  while (output.childElementCount > MAX_LOG_LINES) output.firstElementChild?.remove()
   if (autoScroll) {
     output.scrollTop = output.scrollHeight
     const jump = el('jump-latest')
     if (jump) jump.hidden = true
   }
-}
-
-/* ============================================================================
- * PALETTE STUDIO (Slide-over Drawer)
- * ============================================================================ */
-
-function setPaletteOpen(next: boolean): void {
-  paletteOpen = next
-  const frame = el('app-frame')
-  if (frame) frame.inert = next
-  const drawer = el('palette-drawer')
-  const backdrop = el('drawer-backdrop')
-  const trigger = el('palette-trigger')
-  if (drawer) {
-    drawer.classList.toggle('open', next)
-    drawer.setAttribute('aria-hidden', String(!next))
-  }
-  if (backdrop) backdrop.classList.toggle('open', next)
-  if (trigger) trigger.setAttribute('aria-expanded', String(next))
-
-  if (next) {
-    drawPaletteDrawer()
-    drawer?.querySelector<HTMLElement>('button, input')?.focus()
-  } else {
-    trigger?.focus()
-  }
-}
-
-function drawPaletteDrawer(): void {
-  const body = el('palette-drawer-body')
-  const resetBtn = el<HTMLButtonElement>('palette-reset-btn')
-  if (!body) return
-
-  const activePreset = detectActivePreset(config.theme)
-  const custom = hasCustomTokenOverrides(config.theme)
-  const resolved = resolveEffectiveTokens(config.theme)
-
-  const presetsHtml = PALETTE_PRESETS.map(preset => {
-    const isPressed = preset.id === activePreset && !custom
-    return `
-      <button type="button" class="preset-card" id="preset-${preset.id}" data-preset="${preset.id}" aria-pressed="${isPressed}">
-        <span class="preset-card-left">
-          <span class="preset-chip" aria-hidden="true">
-            <span style="background:${preset.tokens.bg}"></span>
-            <span style="background:${preset.tokens.surface}"></span>
-            <span style="background:${preset.tokens.accent}"></span>
-          </span>
-          <span>
-            <span class="preset-name">${tx(preset.name)}</span><br>
-            <span class="preset-tagline">${tx(preset.tagline)}</span>
-          </span>
-        </span>
-        <span class="preset-check">${icons.check}</span>
-      </button>`
-  }).join('')
-
-  const coreHtml = CORE_TOKEN_KEYS.map(key => {
-    const meta = THEME_TOKENS.find(t => t.key === key)!
-    const val = resolved[key]
-    return `
-      <div class="swatch-field">
-        <span class="swatch-field-label">${tx(meta.label)}</span>
-        <div class="swatch-input-row">
-          <input type="color" class="swatch-picker" data-swatch-picker="${key}" value="${val}" aria-label="${tx('{0} color picker', t(meta.label))}">
-          <input type="text" class="swatch-hex" data-swatch-hex="${key}" value="${val}" maxlength="7" spellcheck="false" aria-label="${tx('{0} hex', t(meta.label))}">
-        </div>
-      </div>`
-  }).join('')
-
-  const allTokensHtml = THEME_TOKENS.map(meta => {
-    const val = resolved[meta.key]
-    return `
-      <div class="token-row">
-        <span class="token-row-label" title="--${meta.key}">${tx(meta.label)}</span>
-        <input type="color" class="swatch-picker" data-swatch-picker="${meta.key}" value="${val}" aria-label="${tx('{0} picker', t(meta.label))}">
-        <input type="text" class="swatch-hex" data-swatch-hex="${meta.key}" value="${val}" maxlength="7" spellcheck="false" aria-label="${tx('{0} hex', t(meta.label))}">
-      </div>`
-  }).join('')
-
-  replaceContent(body, `
-    <div>
-      <div class="drawer-section-label">${tx('Color Presets')}</div>
-      <div class="preset-list">${presetsHtml}</div>
-    </div>
-    <div>
-      <div class="drawer-section-label">${tx('Quick Swatches')}</div>
-      <div class="swatch-grid">${coreHtml}</div>
-    </div>
-    <details class="tokens-disclosure" id="palette-tokens-disclosure"${tokensOpen ? ' open' : ''}>
-      <summary>
-        <span>${tx('All 14 CSS Tokens')}</span>
-        <span class="chevron">${icons.chevron}</span>
-      </summary>
-      <div class="token-list">${allTokensHtml}</div>
-    </details>`)
-
-  if (resetBtn) {
-    resetBtn.textContent = custom ? t('Reset Overrides') : t('Reset Default')
-    resetBtn.disabled = !custom && activePreset === 'radeon'
-  }
-}
-
-function applyTokenColorChange(tokenKey: string, hexValue: string, fromCoreAccent = false): void {
-  const normalized = normalizeHex(hexValue)
-  if (!isValidHex(normalized)) return
-
-  if (detectActivePreset(config.theme) === 'ink') {
-    const inkTokens = getPreset('ink').tokens
-    config.theme.colors = { ...inkTokens, ...config.theme.colors }
-  }
-
-  config.theme.colors[tokenKey] = normalized
-
-  if (fromCoreAccent && tokenKey === 'accent') {
-    const autoInk = contrastInkForHex(normalized)
-    config.theme.colors['accent-fg'] = autoInk
-    for (const input of document.querySelectorAll<HTMLInputElement>(
-      `[data-swatch-picker="accent-fg"], [data-swatch-hex="accent-fg"]`,
-    )) {
-      input.value = autoInk
-      input.removeAttribute('aria-invalid')
-    }
-  }
-
-  for (const input of document.querySelectorAll<HTMLInputElement>(
-    `[data-swatch-picker="${CSS.escape(tokenKey)}"], [data-swatch-hex="${CSS.escape(tokenKey)}"]`,
-  )) {
-    if (document.activeElement !== input) input.value = normalized
-    input.removeAttribute('aria-invalid')
-  }
-
-  applyThemeToDocument(config.theme)
-  updatePaletteTrigger()
-
-  const activePreset = detectActivePreset(config.theme)
-  const custom = hasCustomTokenOverrides(config.theme)
-  for (const btn of document.querySelectorAll<HTMLButtonElement>('.preset-card[data-preset]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset && !custom))
-  }
-  const resetBtn = el<HTMLButtonElement>('palette-reset-btn')
-  if (resetBtn) {
-    resetBtn.textContent = custom ? t('Reset Overrides') : t('Reset Default')
-    resetBtn.disabled = !custom && activePreset === 'radeon'
-  }
-
-  scheduleColorSave()
+  updateConsoleFilterCounts()
 }
 
 /* ============================================================================
@@ -3366,6 +2700,9 @@ function renderPane(): void {
   switch (tab) {
     case 'Play':
       replaceContent(pane, renderPlay())
+      break
+    case 'Radeon':
+      replaceContent(pane, renderRadeonView())
       break
     case 'Setup':
       replaceContent(pane, renderSetup())
@@ -3853,36 +3190,6 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
   setLaunchOptionValue(key, value)
 }
 
-function applyBestPreset(): void {
-  const nvidia = isNvidiaGpu()
-  if (nvidia) {
-    config.launch.useMfgUnlocker = true
-    void saveConfig(t('MFG-Unlocker: On')).catch(() => undefined)
-    pendingSettingWrites.upscaler = 'dlss'
-    pendingSettingWrites.upscaler_mode = 'quality'
-    pendingSettingWrites.frame_generation = '2x'
-    pendingSettingWrites.frame_generator = 'dlss'
-    pendingSettingWrites.reflex = 'on'
-    values.upscaler = 'dlss'
-    values.upscaler_mode = 'quality'
-    values.frame_generation = '2x'
-    values.frame_generator = 'dlss'
-    values.reflex = 'on'
-    void flushSettingWrites(t('DLSS Quality + DLSS FG 2× + Reflex'))
-  } else {
-    pendingSettingWrites.upscaler = 'fsr'
-    pendingSettingWrites.upscaler_mode = 'quality'
-    pendingSettingWrites.frame_generation = '2x'
-    pendingSettingWrites.frame_generator = 'fsr'
-    values.upscaler = 'fsr'
-    values.upscaler_mode = 'quality'
-    values.frame_generation = '2x'
-    values.frame_generator = 'fsr'
-    void flushSettingWrites(t('FSR Quality + FSR FG 2×'))
-  }
-  refreshSettingsViewPreservingFocus()
-}
-
 async function resetActiveSettingsTab(): Promise<void> {
   if (settingsTab === 'keybinds') {
     capturingBind = null
@@ -3996,7 +3303,7 @@ async function refreshPcChecks(): Promise<void> {
       console: config.launch.console,
       texture: settingValue('texture_detail'),
     })
-    if (request === setupChecksRequest) setupChecks = checks
+    if (request === setupChecksRequest) setupChecks = checks.filter(check => !['driver', 'nvprofile'].includes(check.id))
   } catch (error) {
     if (request === setupChecksRequest) setNotice(error, true)
   } finally {
@@ -4035,8 +3342,6 @@ async function applySetupFix(id: string): Promise<boolean> {
       setupResults[id] = t('Recommended settings applied.')
     } else if (id === 'gpu') {
       await invoke<void>('open_link', { name: 'larpcity-releases' })
-    } else if (id === 'driver') {
-      await invoke<void>('open_link', { name: 'nvidia-driver' })
     } else {
       setupResults[id] = await invoke<string>('pc_fix', { config, id })
     }
@@ -4216,7 +3521,7 @@ function selectTab(next: Tab, focus = false): void {
     renderPane()
     const canvas = el('canvas')
     if (canvas) canvas.scrollTop = 0
-    if (tab === 'Settings' || tab === 'Play') void refreshSettings()
+    if (tab === 'Settings' || tab === 'Play' || tab === 'Radeon') void refreshSettings()
     if (tab === 'Runtimes' && !runtimeBusy) void refreshRuntimes()
     if (tab === 'Setup') void refreshSetup()
     if (tab === 'Mods') void refreshMods()
@@ -4282,12 +3587,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       if (process?.active || process?.failed) selectTab('Console')
       else selectTab('Play')
       break
-    case 'open-palette':
-      setPaletteOpen(!paletteOpen)
-      break
-    case 'close-palette':
-      setPaletteOpen(false)
-      break
     case 'win-min':
       await getCurrentWindow().minimize()
       break
@@ -4298,22 +3597,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'win-close':
       if (!updateLocksClose()) await getCurrentWindow().close()
       break
-    case 'palette-reset': {
-      const activePreset = detectActivePreset(config.theme)
-      const custom = hasCustomTokenOverrides(config.theme)
-      config.theme = custom ? buildThemeForPreset(activePreset) : buildThemeForPreset('radeon')
-      applyThemeToDocument(config.theme)
-      drawPaletteDrawer()
-      updatePaletteTrigger()
-      await saveConfig()
-      break
-    }
-    case 'palette-copy': {
-      const css = formatCssTokensSnippet(config.theme)
-      await navigator.clipboard.writeText(css)
-      if (triggerBtn) flashCopied(triggerBtn, 1600)
-      break
-    }
     case 'clear-search': {
       search = ''
       const inp = el<HTMLInputElement>('setting-search')
@@ -4322,23 +3605,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
         inp.focus()
       }
       drawSettingsTabContent()
-      break
-    }
-    case 'apply-best-preset':
-      applyBestPreset()
-      break
-    case 'apply-radeon-preset': {
-      const id = triggerBtn?.dataset.radeonPreset
-      if (id === 'rdna4Performance' || id === 'balanced' || id === 'lowLatency') applyRadeonPreset(id)
-      break
-    }
-    case 'install-dlss-fg': {
-      const stack = dlssFgStackState()
-      const toInstall = stack.missingIds.length ? stack.missingIds : ['streamline', 'mfg']
-      await installRuntimeIds(toInstall)
-      if (isNvidiaGpu()) {
-        applyBestPreset()
-      }
       break
     }
     case 'reload-settings':
@@ -4402,8 +3668,52 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'open-logs':
       await invoke<void>('open_logs')
       break
-    case 'open-link':
-      await invoke<void>('open_link', { name: triggerBtn?.dataset.link ?? '' })
+    case 'open-link': {
+      const name = triggerBtn?.dataset.link ?? ''
+      try {
+        await invoke<void>('open_link', { name })
+      } catch {
+        if (name in RAZKA_LINKS) window.open(RAZKA_LINKS[name as keyof typeof RAZKA_LINKS], '_blank', 'noopener,noreferrer')
+        else throw new Error(t('This link is not allowed.'))
+      }
+      break
+    }
+    case 'open-radeon-software':
+      try {
+        await invoke('open_radeon_software')
+      } catch {
+        setNotice(t('Adrenalin was not found in the Start menu or Program Files. Launch it manually from Windows.'), true)
+      }
+      break
+    case 'copy-adrenalin-checklist':
+      await navigator.clipboard.writeText(adrenalinChecklist(config.radeon))
+      if (triggerBtn) flashCopied(triggerBtn, 1400)
+      break
+    case 'apply-radeon-preset':
+      if (triggerBtn?.dataset.radeonPreset) applyRadeonPreset(triggerBtn.dataset.radeonPreset as RadeonPresetId)
+      break
+    case 'use-xess-fallback':
+      if (!xessRuntimeVerified()) {
+        setNotice(t('Intel XeSS is not verified. Install or repair it on the Runtimes page before enabling this fallback.'), true, [
+          { label: 'Open Runtimes', action: 'notice-open-runtimes', primary: true },
+        ])
+        break
+      }
+      saveTitleSetting('upscaler', 'xess')
+      values.frame_generator = 'xess'
+      pendingSettingWrites.frame_generator = 'xess'
+      refreshSettingsViewPreservingFocus()
+      break
+    case 'restore-fsr':
+      config.launch.fsrVersion = 'auto'
+      saveTitleSetting('upscaler', 'fsr')
+      values.frame_generator = 'fsr'
+      pendingSettingWrites.frame_generator = 'fsr'
+      await saveConfig()
+      refreshSettingsViewPreservingFocus()
+      break
+    case 'mods-import':
+      await browseModFiles()
       break
     case 'setup-recheck':
       setupResults = {}
@@ -4498,7 +3808,7 @@ function setUpdateEditingLocked(locked: boolean): void {
     if (cache) cache.value = cache.title = config.paths.cacheDir
     capturingBind = null
   }
-  for (const region of document.querySelectorAll<HTMLElement>('.rail, .page-head, #pane, .actionbar, #palette-drawer')) {
+  for (const region of document.querySelectorAll<HTMLElement>('.rail, .page-head, #pane, .actionbar')) {
     region.inert = locked
   }
 }
@@ -4698,14 +4008,24 @@ async function installUpdate(version?: string): Promise<void> {
  * Event Delegation & Keyboard Navigation
  * ============================================================================ */
 
+function wireFileDrop(): void {
+  void getCurrentWebview().onDragDropEvent(event => {
+    const zone = el('mods-dropzone')
+    const payload = event.payload
+    if (payload.type === 'enter' || payload.type === 'over') {
+      if (tab === 'Mods') zone?.classList.add('is-dragover')
+    } else if (payload.type === 'leave') {
+      zone?.classList.remove('is-dragover')
+    } else if (payload.type === 'drop') {
+      zone?.classList.remove('is-dragover')
+      if (tab === 'Mods' && zone) void importModPaths(payload.paths)
+    }
+  }).catch(() => undefined)
+}
+
 function wireEvents(): void {
   app.addEventListener('click', async event => {
     const target = event.target as HTMLElement
-
-    if (target.id === 'drawer-backdrop') {
-      setPaletteOpen(false)
-      return
-    }
 
     const button = target.closest<HTMLButtonElement>('button')
     if (!button || (updateInstalling && !button.closest('.win-controls'))) return
@@ -4775,6 +4095,15 @@ function wireEvents(): void {
         drawSettingsTabContent()
         const canvas = el('canvas')
         if (canvas) canvas.scrollTop = 0
+      } else if (button.dataset.fsrVersion) {
+        selectFsrVersion(button.dataset.fsrVersion as FsrVersion)
+      } else if (button.dataset.fgRate) {
+        selectFrameGeneration(button.dataset.fgRate)
+      } else if (button.dataset.radeonQuality) {
+        selectRadeonQuality(button.dataset.radeonQuality)
+      } else if (button.dataset.radeonSharpener) {
+        saveTitleSetting('upscaler_sharpener', button.dataset.radeonSharpener)
+        refreshSettingsViewPreservingFocus()
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
       } else if (button.dataset.pick) {
@@ -4817,13 +4146,6 @@ function wireEvents(): void {
           b.tabIndex = selected ? 0 : -1
         }
         appendConsoleLines(logLines, true)
-      } else if (button.dataset.preset) {
-        const nextPreset = button.dataset.preset as PresetId
-        config.theme = buildThemeForPreset(nextPreset)
-        applyThemeToDocument(config.theme)
-        drawPaletteDrawer()
-        updatePaletteTrigger()
-        await saveConfig()
       }
     } catch (error) {
       setNotice(error, true)
@@ -4839,6 +4161,12 @@ function wireEvents(): void {
       void changeMods(() => setMod(action, checked))
     } else if (target.dataset.autoscroll && target instanceof HTMLInputElement) {
       setAutoScroll(target.checked)
+    } else if (target.dataset.guide && target instanceof HTMLInputElement) {
+      updateRadeonGuide(target.dataset.guide, target.checked)
+      if (target.dataset.guide === 'chill') refreshSettingsViewPreservingFocus()
+    } else if (target.dataset.guideRange && target instanceof HTMLInputElement) {
+      updateRadeonGuide(target.dataset.guideRange, Number(target.value))
+      refreshSettingsViewPreservingFocus()
     } else if (target.dataset.launcherLanguage) {
       void changeLanguage(target.value).catch(error => setNotice(error, true))
     } else if (target.dataset.path) {
@@ -4887,13 +4215,6 @@ function wireEvents(): void {
       } else {
         target.value = String(bindingsState[key])
       }
-    } else if (target.dataset.swatchHex) {
-      const token = target.dataset.swatchHex
-      if (!isValidHex(target.value)) {
-        const resolved = resolveEffectiveTokens(config.theme)
-        target.value = resolved[token]
-        target.removeAttribute('aria-invalid')
-      }
     }
   })
 
@@ -4904,6 +4225,18 @@ function wireEvents(): void {
     if (target.dataset.path === 'cacheDir') {
       // Invalidate older checks as soon as typing resumes, before the next blur.
       cacheEdit = { value: target.value }
+    } else if (target.id === 'log-search') {
+      logSearch = target.value
+      appendConsoleLines(logLines, true)
+    } else if (target.dataset.guideRange) {
+      const key = target.dataset.guideRange
+      const value = Math.round(Number(target.value) / 5) * 5
+      updateRadeonGuide(key, value, true)
+      const min = Number(target.min)
+      const max = Number(target.max)
+      target.style.setProperty('--fill', `${(value - min) / (max - min) * 100}%`)
+      const output = el(key === 'chillMin' ? 'chill-min-output' : 'chill-max-output')
+      if (output) output.textContent = `${value} FPS`
     } else if (target.id === 'setting-search') {
       if (!search.trim()) untestedOpen = !!el<HTMLDetailsElement>('advanced-disclosure')?.open
       search = target.value
@@ -4935,18 +4268,6 @@ function wireEvents(): void {
         if (numInput) numInput.value = String(parsed)
         scheduleBindingsSave(t('Sensitivity saved'))
       }
-    } else if (target.dataset.swatchPicker) {
-      const key = target.dataset.swatchPicker
-      const isCore = CORE_TOKEN_KEYS.includes(key as (typeof CORE_TOKEN_KEYS)[number])
-      applyTokenColorChange(key, target.value, isCore)
-    } else if (target.dataset.swatchHex) {
-      const key = target.dataset.swatchHex
-      if (isValidHex(target.value)) {
-        const isCore = CORE_TOKEN_KEYS.includes(key as (typeof CORE_TOKEN_KEYS)[number])
-        applyTokenColorChange(key, target.value, isCore)
-      } else {
-        target.setAttribute('aria-invalid', 'true')
-      }
     }
   })
 
@@ -4954,9 +4275,7 @@ function wireEvents(): void {
     'toggle',
     event => {
       const target = event.target as HTMLElement
-      if (target.id === 'palette-tokens-disclosure') {
-        tokensOpen = (target as HTMLDetailsElement).open
-      } else if (target.id === 'advanced-disclosure') {
+      if (target.id === 'advanced-disclosure') {
         untestedOpen = (target as HTMLDetailsElement).open
       } else if (target.id === 'kb-look-disclosure') {
         lookKeysOpen = (target as HTMLDetailsElement).open
@@ -4969,6 +4288,10 @@ function wireEvents(): void {
     'keydown',
     event => {
       capturedButton = null
+      if (typeof (event.target as Element | null)?.matches === 'function' && (event.target as Element).matches('button') && moveSegmentedFocus(event.target as HTMLButtonElement, event.key)) {
+        event.preventDefault()
+        return
+      }
       if (updateInstalling || (event.target instanceof Element && event.target.closest('dialog.version-picker, dialog.legacy-migration'))) return
       if (capturingBind) {
         if (event.key !== 'Escape' && event.target instanceof Element && event.target.closest('#notice button')) return
@@ -4983,14 +4306,6 @@ function wireEvents(): void {
         if (token) commitCapturedKey(token)
         return
       }
-      if (paletteOpen) {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          setPaletteOpen(false)
-        }
-        return
-      }
-
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         settingsTab = 'advanced'
@@ -5066,7 +4381,7 @@ function wireEvents(): void {
   })
 
   window.setInterval(() => {
-    if (!document.hidden && (tab === 'Settings' || tab === 'Play')) {
+    if (!document.hidden && (tab === 'Settings' || tab === 'Play' || tab === 'Radeon')) {
       void refreshSettings()
     }
   }, 2500)
@@ -5090,7 +4405,7 @@ function wireEvents(): void {
 /* ============================================================================
  * UI Scale: the whole page zooms with the window (like a console launcher), so a
  * maximized window on a big screen gets bigger type and controls instead of empty
- * space. Design size 1040x700 = 100 %. A fixed scale can be picked in Appearance.
+ * space. Design size 1360x860 = 100 %. A fixed scale can be picked in Appearance.
  * ============================================================================ */
 
 const UI_SCALE_KEY = 'razka.uiScale'
@@ -5132,8 +4447,8 @@ async function autoUiZoom(): Promise<number> {
   try {
     const win = getCurrentWindow()
     const [size, factor] = await Promise.all([win.innerSize(), win.scaleFactor()])
-    const fit = Math.min(size.width / factor / 1040, size.height / factor / 700)
-    return Math.min(1.5, Math.max(0.85, Math.round(fit * 20) / 20))
+    const fit = Math.min(size.width / factor / 1360, size.height / factor / 860)
+    return Math.min(1.35, Math.max(0.8, Math.round(fit * 20) / 20))
   } catch {
     return 1
   }
@@ -5174,100 +4489,67 @@ async function syncWindowMaxState(): Promise<void> {
 }
 
 function mountShell(): void {
-  app.innerHTML = `
-    <div class="app-frame" id="app-frame">
-      <div class="titlebar" data-tauri-drag-region>
-        <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
-          <button type="button" class="win-btn" data-action="win-min" title="${tx('Minimize')}" aria-label="${tx('Minimize window')}">${icons.winMin}</button>
-          <button type="button" class="win-btn" id="win-max-btn" data-action="win-max" title="${tx('Maximize')}" aria-label="${tx('Maximize window')}">${icons.winMax}</button>
-          <button type="button" class="win-btn close" data-action="win-close" title="${tx('Close')}" aria-label="${tx('Close window')}">${icons.winClose}</button>
-        </div>
-      </div>
+  app.innerHTML = renderShell(tab)
+}
 
-      <div class="shell">
-        <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="RAZKA ${tx('by NuxsDev')}">
-            <span class="wordmark-name" data-tauri-drag-region>RAZKA</span>
-            <span class="wordmark-by" data-tauri-drag-region>${tx('by NuxsDev')}</span>
-          </div>
-          <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
-            ${TABS.map(
-              item => `
-              <button type="button" class="nav-item" id="tab-${item.id}" role="tab"
-                data-tab="${item.id}" title="${tx(item.label)}" aria-controls="pane" aria-selected="${item.id === tab}">
-                ${item.icon}
-                <span class="nav-label">${tx(item.label)}</span>
-                <span class="nav-meta">
-                  ${item.id === 'Runtimes' ? '<span class="nav-pill" id="nav-badge-runtimes" hidden>0</span>' : ''}
-                  ${item.id === 'Setup' ? '<span class="nav-pill" id="nav-badge-setup" hidden>0</span>' : ''}
-                  ${item.id === 'Console' ? '<span class="dot live" id="nav-dot-console" hidden></span>' : ''}
-                </span>
-              </button>`,
-            ).join('')}
-          </nav>
-          <div class="rail-footer">
-            <div class="rail-links">
-              <button type="button" class="rail-link github" data-action="open-link" data-link="github" title="${tx('Open RAZKA on GitHub and report a bug')}">
-                <span class="rail-link-icon">${icons.github}</span>
-                <span class="rail-link-text"><strong>${tx('GitHub RAZKA')}</strong><small>${tx('Report a bug')}</small></span>
-              </button>
-              <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="${tx('Support RAZKA on Ko-fi')}">
-                <span class="rail-link-icon">${icons.kofi}</span>
-                <span class="rail-link-text"><strong>${tx('Support RAZKA')}</strong><small>${tx('Buy me a Ko-fi')}</small></span>
-              </button>
-            </div>
-            <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="${tx('Check for updates (GitHub, mirror git.gtahub.st)')}">
-              <span class="rail-update-ver">v0.2.0</span>
-              <span class="rail-update-label">${tx('Check updates')}</span>
-            </button>
-          </div>
-        </aside>
+const RADIOMETER_GROUPS: Record<string, string> = {
+  fsrVersion: 'data-fsr-version',
+  fgRate: 'data-fg-rate',
+  radeonPreset: 'data-radeon-preset',
+  radeonQuality: 'data-radeon-quality',
+  radeonSharpener: 'data-radeon-sharpener',
+}
 
-        <div class="workspace">
-          <main class="canvas" id="canvas">
-            <div class="canvas-inner">
-              <header class="page-head">
-                <h1 class="page-title" id="topbar-title">${tx('Play')}</h1>
-                <p class="page-meta" id="topbar-meta"></p>
-              </header>
-              <div class="update-banner" id="update-banner" role="region" aria-label="${tx('RAZKA update')}" hidden></div>
-              <div class="notice" id="notice" role="status" hidden></div>
-              <div id="pane" role="tabpanel"></div>
-            </div>
-          </main>
-        </div>
-      </div>
+function moveSegmentedFocus(target: HTMLButtonElement, key: string): boolean {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return false
+  const groupKey = Object.keys(RADIOMETER_GROUPS).find(name => target.dataset[name] !== undefined)
+  if (!groupKey) return false
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>(`[${RADIOMETER_GROUPS[groupKey]}]`)].filter(button => !button.disabled)
+  const current = buttons.indexOf(target)
+  if (current < 0 || !buttons.length) return false
+  let next = current
+  if (key === 'Home') next = 0
+  else if (key === 'End') next = buttons.length - 1
+  else next = (current + (key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
+  for (const button of buttons) {
+    const selected = button === buttons[next]
+    button.tabIndex = selected ? 0 : -1
+    if (button.getAttribute('role') === 'radio') button.setAttribute('aria-checked', String(selected))
+    else button.setAttribute('aria-pressed', String(selected))
+  }
+  buttons[next].focus()
+  buttons[next].click()
+  return true
+}
 
-      <footer class="actionbar">
-        <button type="button" class="foot-status" data-action="rail-status" title="${tx('Show details')}">
-          <span class="dot" id="rail-status-dot"></span>
-          <span class="rail-status-text" id="rail-status-text" aria-live="polite">${tx('Initializing…')}</span>
-          <span class="live-chip" id="topbar-live-chip" hidden>
-            <span class="dot live"></span>
-            <span class="live-chip-label" id="topbar-live-label"></span>
-          </span>
-        </button>
-        <button type="button" class="btn text" data-process="shaders" disabled>
-          ${icons.shaders}<span>${tx('Prepare Shaders')}</span>
-        </button>
-        <button type="button" class="btn primary btn-launch" id="topbar-launch" data-action="topbar-launch">
-          ${icons.play}<span>${tx('Play')}</span>
-        </button>
-      </footer>
-    </div>
+async function importModPaths(files: string[]): Promise<void> {
+  if (!files.length || modsImporting || updateInstalling) return
+  modsImporting = true
+  const dropzone = el('mods-dropzone')
+  dropzone?.setAttribute('aria-busy', 'true')
+  dropzone?.classList.add('is-importing')
+  try {
+    const imported = await invoke<number>('import_mods', { config, files })
+    await refreshMods()
+    setNotice(t('{0} mod(s) imported.', imported))
+  } catch (error) {
+    setNotice(error, true)
+  } finally {
+    modsImporting = false
+    const zone = el('mods-dropzone')
+    zone?.removeAttribute('aria-busy')
+    zone?.classList.remove('is-importing')
+  }
+}
 
-    <div class="drawer-backdrop" id="drawer-backdrop"></div>
-    <aside class="palette-drawer" id="palette-drawer" role="dialog" aria-modal="true" aria-label="${tx('Palette Studio')}" aria-hidden="true">
-      <div class="drawer-head">
-        <span class="drawer-head-title">${icons.palette}<span>${tx('Palette Studio')}</span></span>
-        <button type="button" class="btn sm icon-only ghost" data-action="close-palette" aria-label="${tx('Close Palette Studio')}">${icons.close}</button>
-      </div>
-      <div class="drawer-body" id="palette-drawer-body"></div>
-      <div class="drawer-foot">
-        <button type="button" class="btn sm" id="palette-reset-btn" data-action="palette-reset">${tx('Reset')}</button>
-        <button type="button" class="btn sm primary" data-action="palette-copy">${icons.copy}<span>${tx('Copy CSS Tokens')}</span></button>
-      </div>
-    </aside>`
+async function browseModFiles(): Promise<void> {
+  const chosen = await open({
+    title: t('Import mods'),
+    multiple: true,
+    filters: [{ name: 'RAZKA · ASI / DLL / LUAU', extensions: ['asi', 'dll', 'luau'] }],
+  })
+  if (Array.isArray(chosen)) await importModPaths(chosen)
+  else if (typeof chosen === 'string') await importModPaths([chosen])
 }
 
 async function changeLanguage(value: string): Promise<void> {
@@ -5278,7 +4560,6 @@ async function changeLanguage(value: string): Promise<void> {
   config.language = preference
   saveFlashText = ''
   if (notice && !notice.error) notice = undefined
-  paletteOpen = false
   mountShell()
   renderPane()
   renderNotice()
@@ -5293,6 +4574,7 @@ async function changeLanguage(value: string): Promise<void> {
 async function main(): Promise<void> {
   boot = await invoke<Bootstrap>('bootstrap')
   config = boot.config
+  config.theme = buildThemeForPreset('radeon')
   await setLanguage(config.language, boot.systemLanguage).catch(() => setLanguage('en', null))
   mountShell()
   definitions = new Map(boot.definitions.map(def => [def.key, def]))
@@ -5301,7 +4583,7 @@ async function main(): Promise<void> {
     listen<ProcessStatus>('process-status', ({ payload }) => {
       const wasActive = !!process?.active
       process = payload
-      if (tab === 'Mods' && wasActive !== process.active) renderPane()
+      if ((tab === 'Mods' || (tab === 'Play' && ready)) && wasActive !== process.active) renderPane()
       if (process.active && !wasActive) resetLiveMetrics(process.kind)
       if (!process.active) {
         stopping = false
@@ -5322,12 +4604,9 @@ async function main(): Promise<void> {
       const currentKind = process?.kind
       const stamped: StoredLogLine[] = payload.map(line => {
         ingestLogMetrics(line)
-        const looksShader =
-          currentKind === 'shaders' ||
-          /^(?:PROGRESS |programs\s+\d+|containers\s+\d+|DXIL\s+|replaced\s+\d+)/i.test(line.text.trim())
         return {
           ...line,
-          category: looksShader ? 'shaders' : 'game',
+          ...classifyLog(line, currentKind),
           timestamp: ts,
         }
       })
@@ -5351,6 +4630,7 @@ async function main(): Promise<void> {
 
   applyThemeToDocument(config.theme)
   wireEvents()
+  wireFileDrop()
   renderPane()
   void syncWindowMaxState()
   void applyUiScale()
@@ -5380,14 +4660,14 @@ async function main(): Promise<void> {
   void invoke<Hardware>('hardware_info')
     .then(result => {
       hardware = result
+      startMemoryPolling()
+      if (tab === 'Radeon') renderPane()
       if (tab === 'Play') {
         updateFactsBar()
         updateQuickGraphics()
         updateRadeonPlaySlot()
       } else if (tab === 'Settings') {
-        // Mount the Radeon tab if the adapter turned out to be AMD after mount.
-        if (radeonInfo().isAmd && !el('category-radeon')) renderPane()
-        else drawSettingsTabContent()
+        drawSettingsTabContent()
       } else if (tab === 'Runtimes') renderPane()
       updateChrome()
       const meta = el('topbar-meta')

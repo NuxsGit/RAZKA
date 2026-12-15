@@ -15,11 +15,11 @@
       "create": false,
       "title": "RAZKA",
       "decorations": false,
-      "width": 1040,
-      "height": 700,
-      "minWidth": 820,
-      "minHeight": 560,
-      "backgroundColor": "#0b0b0e"
+      "width": 1360,
+      "height": 860,
+      "minWidth": 1024,
+      "minHeight": 680,
+      "backgroundColor": "#09090B"
     }],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"

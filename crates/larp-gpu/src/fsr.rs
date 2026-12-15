@@ -51,6 +51,87 @@ struct UpscaleVersion {
     version: u32,
 }
 
+/// `ffxOverrideVersion`: selects one provider id returned by
+/// `ffxQueryDescGetVersions` instead of letting the loader pick implicitly.
+#[repr(C)]
+struct OverrideVersion {
+    header: Header,
+    version_id: u64,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<OverrideVersion>() == 0x18);
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum VersionRequest {
+    Auto,
+    Fsr31,
+    Fsr4,
+}
+
+fn requested_version() -> VersionRequest {
+    match std::env::var("LARP_FSR_VERSION")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        Some("3.1") => VersionRequest::Fsr31,
+        Some("4") => VersionRequest::Fsr4,
+        _ => VersionRequest::Auto,
+    }
+}
+
+/// Provider names are SDK semantic versions (`3.1.4`, `4.0.2`), with some
+/// driver providers prefixing a marketing name (`FSR 4.0.2`).
+fn version_token(name: &str) -> &str {
+    name.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .find(|part| part.as_bytes().first().is_some_and(u8::is_ascii_digit))
+        .unwrap_or("")
+        .trim_matches('.')
+}
+
+fn provider_matches(name: &str, request: VersionRequest) -> bool {
+    let token = version_token(name);
+    match request {
+        VersionRequest::Auto => true,
+        VersionRequest::Fsr31 => token == "3.1" || token.starts_with("3.1."),
+        VersionRequest::Fsr4 => token == "4" || token.starts_with("4."),
+    }
+}
+
+/// Auto keeps FidelityFX's device-aware newest provider (FSR 4 on RDNA 4,
+/// FSR 3.1 on RDNA 3). An explicit FSR 4 request safely falls back to 3.1;
+/// an explicit 3.1 request never silently turns into FSR 4.
+fn select_provider(
+    versions: &[(u64, String)],
+    request: VersionRequest,
+    rdna4: bool,
+) -> Option<(u64, String)> {
+    let find = |wanted| {
+        versions
+            .iter()
+            .find(|(_, name)| provider_matches(name, wanted))
+            .cloned()
+    };
+    match request {
+        VersionRequest::Auto if rdna4 => {
+            find(VersionRequest::Fsr4).or_else(|| find(VersionRequest::Fsr31))
+        }
+        VersionRequest::Auto | VersionRequest::Fsr31 => find(VersionRequest::Fsr31),
+        // FSR 4's WMMA / FP8 path is RDNA 4-only, even if an external driver
+        // provider happens to enumerate a 4.x id on another adapter.
+        VersionRequest::Fsr4 if rdna4 => {
+            find(VersionRequest::Fsr4).or_else(|| find(VersionRequest::Fsr31))
+        }
+        VersionRequest::Fsr4 => find(VersionRequest::Fsr31),
+    }
+}
+
+fn device_provider(versions: &[(u64, String)], request: VersionRequest) -> Option<(u64, String)> {
+    select_provider(versions, request, larp_shader::emit::host_is_rdna4())
+}
+
 /// `ffxApiMessage`.
 type Message = unsafe extern "C" fn(kind: u32, text: *const u16);
 
@@ -108,10 +189,27 @@ pub fn prepare() -> Result<String, String> {
     PREPARED
         .get_or_init(|| {
             let line = ffx::prepare()?;
-            if ffx::versions(ffx::CREATE_UPSCALE).is_empty() {
+            let versions = ffx::versions(ffx::CREATE_UPSCALE);
+            if versions.is_empty() {
                 return Err(format!(
                     "the FidelityFX runtime offers no upscaler on this device ({line})"
                 ));
+            }
+            let request = requested_version();
+            let selected = device_provider(&versions, request);
+            if selected.is_none() {
+                return Err(format!(
+                    "the FidelityFX runtime does not offer requested FSR 3.1 ({line})"
+                ));
+            }
+            if request == VersionRequest::Fsr4
+                && selected
+                    .as_ref()
+                    .is_some_and(|(_, name)| provider_matches(name, VersionRequest::Fsr31))
+            {
+                tracing::warn!(
+                    "FSR 4 is unavailable on this device or runtime; falling back to FSR 3.1"
+                );
             }
             Ok(line)
         })
@@ -132,10 +230,7 @@ pub fn version() -> Option<String> {
     let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone();
     running.or_else(|| {
         if ready() {
-            ffx::versions(ffx::CREATE_UPSCALE)
-                .into_iter()
-                .next()
-                .map(|v| v.1)
+            device_provider(&ffx::versions(ffx::CREATE_UPSCALE), requested_version()).map(|v| v.1)
         } else {
             None
         }
@@ -253,13 +348,37 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     let Some(mut backend) = ffx::backend() else {
         return refused("no host device", ffx::ERROR);
     };
+    let request = requested_version();
+    let selected = device_provider(&ffx::versions(ffx::CREATE_UPSCALE), request);
+    if request != VersionRequest::Auto && selected.is_none() {
+        return refused(
+            "the requested FSR 3.1 provider is not installed",
+            ffx::ERROR,
+        );
+    }
+    let mut override_desc = OverrideVersion {
+        header: Header::new(ffx::OVERRIDE_VERSION),
+        version_id: selected.as_ref().map_or(0, |provider| provider.0),
+    };
+    let override_provider = request != VersionRequest::Auto && selected.is_some();
     let version = title_version(desc);
+    // Build the chain tail first: `version_desc` must be complete before its
+    // address is linked into `backend`, never patched behind a raw pointer.
     let mut version_desc = UpscaleVersion {
-        header: Header::new(ffx::CREATE_UPSCALE_VERSION),
+        header: Header {
+            kind: ffx::CREATE_UPSCALE_VERSION,
+            next: if override_provider {
+                &mut override_desc.header
+            } else {
+                std::ptr::null_mut()
+            },
+        },
         version: version.unwrap_or(0),
     };
     if version.is_some() {
         backend.header.next = &mut version_desc.header;
+    } else if override_provider {
+        backend.header.next = &mut override_desc.header;
     }
     let mut create = CreateUpscale {
         header: Header {
@@ -300,6 +419,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
             v & 0xFFF
         )),
         runs = running.as_deref().unwrap_or("?"),
+        requested = ?request,
         "FSR: the title's upscaler context made"
     );
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
@@ -427,6 +547,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             .filter(|&i| host[i].is_none())
             .collect();
         let mut result = None;
+        let mut cas_pass = None;
         if missing.is_empty() {
             let mut d = title;
             d.header.next = std::ptr::null_mut();
@@ -443,7 +564,26 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 };
             }
             let sharpness = crate::sharpen::strength();
-            d.sharpen = u8::from(sharpness > 0.0);
+            let hdr = ctx_flags & 1 != 0; // FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE
+            let output = host[OUTPUT].expect("missing was checked").as_raw();
+            if crate::sharpen::mode() == crate::sharpen::Mode::Cas {
+                cas_pass = crate::sharpen::prepare_upscaled_target(output, hdr);
+            }
+            if sharpness > 0.0
+                && crate::sharpen::mode() == crate::sharpen::Mode::Cas
+                && cas_pass.is_none()
+            {
+                crate::sharpen::note_fsr_cas_fallback();
+            }
+            if let Some((src, _, _)) = &cas_pass {
+                // FSR writes straight into the sharpening scratch UAV. Our
+                // CAS pass below then writes the title output with no copy.
+                list.keep(src);
+                d.resources[OUTPUT] = ffx::resource(src, ffx::STATE_UNORDERED_ACCESS);
+                d.sharpen = 0;
+            } else {
+                d.sharpen = u8::from(sharpness > 0.0);
+            }
             d.sharpness = sharpness;
             let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: the runtime's context, an open host list and live
@@ -460,7 +600,13 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 );
             }
         }
+        // When CAS will write the title output after FSR wrote our scratch,
+        // keep that output in UAV layout until `record_from` has dispatched.
+        let keep_output_uav = result == Some(ffx::OK) && cas_pass.is_some();
         for &(i, from, to) in &moved {
+            if keep_output_uav && i == OUTPUT {
+                continue;
+            }
             crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
         }
         let Some(result) = result else { return };
@@ -474,6 +620,22 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         }
         EVALUATED.fetch_add(1, Relaxed);
         code = ffx::OK;
+        if let Some((src, strength, mode)) = cas_pass {
+            let output = host[OUTPUT].expect("missing was checked").as_raw();
+            let hdr = ctx_flags & 1 != 0;
+            if crate::sharpen::record_from(list, state, &src, output, hdr, strength, mode) {
+                crate::sharpen::note_fsr_cas_recorded(hdr);
+            } else {
+                crate::sharpen::note_fsr_cas_copy_fallback();
+            }
+        }
+        if keep_output_uav {
+            for &(i, from, to) in &moved {
+                if i == OUTPUT {
+                    crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
+                }
+            }
+        }
         // The frame's depth, motion vectors and camera, for the frame
         // generated at its present.
         crate::dlssfg::dispatched(
@@ -515,4 +677,68 @@ pub(crate) fn report(frames: f64) -> String {
         DESTROYED.load(Relaxed),
         REFUSED.load(Relaxed),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn versions() -> Vec<(u64, String)> {
+        vec![
+            (40, "4.0.2".into()),
+            (31, "3.1.4".into()),
+            (22, "2.2.1".into()),
+        ]
+    }
+
+    #[test]
+    fn provider_selection_honours_rdna_auto_explicit_and_fallback_modes() {
+        assert_eq!(version_token("FSR 4.0.2"), "4.0.2");
+        assert_eq!(
+            select_provider(&versions(), VersionRequest::Auto, true)
+                .unwrap()
+                .0,
+            40
+        );
+        assert_eq!(
+            select_provider(&versions(), VersionRequest::Auto, false)
+                .unwrap()
+                .0,
+            31
+        );
+        assert_eq!(
+            select_provider(&versions(), VersionRequest::Fsr31, true)
+                .unwrap()
+                .0,
+            31
+        );
+        assert_eq!(
+            select_provider(&versions(), VersionRequest::Fsr4, true)
+                .unwrap()
+                .0,
+            40
+        );
+        // An externally enumerated 4.x provider is never selected off RDNA 4.
+        assert_eq!(
+            select_provider(&versions(), VersionRequest::Fsr4, false)
+                .unwrap()
+                .0,
+            31
+        );
+        let rdna3 = versions()[1..].to_vec();
+        assert_eq!(
+            select_provider(&rdna3, VersionRequest::Fsr4, false)
+                .unwrap()
+                .0,
+            31
+        );
+        assert_eq!(
+            select_provider(&rdna3, VersionRequest::Auto, false)
+                .unwrap()
+                .0,
+            31
+        );
+        assert!(select_provider(&versions()[2..], VersionRequest::Fsr31, true).is_none());
+        assert!(select_provider(&versions()[2..], VersionRequest::Fsr4, true).is_none());
+    }
 }

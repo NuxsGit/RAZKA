@@ -47,6 +47,7 @@ jobs:
         id: meta
         env:
           INPUT_TAG: ${{ inputs.tag || github.ref_name }}
+          SOURCE_REPO: ${{ github.repository }}
         run: |
           $ErrorActionPreference = 'Stop'
           [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -65,6 +66,10 @@ jobs:
           $launcherCargo = [regex]::Match((Get-Content -Raw -LiteralPath 'launcher/src-tauri/Cargo.toml'), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
           if ($pkgVersion -cne $core -or $tauriVersion -cne $core -or $changelog -cne $core -or $launcherCargo -cne $core) {
             throw "Tag '$tag' (core $core) disagrees with package.json=$pkgVersion, tauri.conf.json=$tauriVersion, launcher Cargo.toml=$launcherCargo, CHANGELOG.md=$changelog. Bump every manifest + CHANGELOG.md, merge to main, then retag."
+          }
+          $updater = Get-Content -Raw -LiteralPath 'launcher/src-tauri/src/updater.rs'
+          if (-not $updater.Contains("pub const REPO: &str = `"$env:SOURCE_REPO`";")) {
+            throw "updater.rs REPO must point at $env:SOURCE_REPO so launchers notify and download this repository's releases."
           }
           & git fetch --no-tags origin main
           if ($LASTEXITCODE -ne 0) { throw 'Could not fetch origin/main.' }

@@ -48,3 +48,14 @@ export function runtimePlan(packages: Package[], gpu: Hardware | undefined, sele
   const pending = recommended.filter(pkg => pkg.status !== 'Verified')
   return { recommended, optional, pending, verified: recommended.length - pending.length }
 }
+
+const UNIVERSAL_RUNTIME_IDS = new Set(['agility', 'sdl', 'fsr', 'xess'])
+
+/** Launcher-facing Radeon plan: no legacy RTX-only downloads are surfaced. */
+export function radeonRuntimePlan(packages: Package[], selected: Selection) {
+  const plan = runtimePlan(packages, undefined, selected)
+  const recommended = plan.recommended.filter(pkg => UNIVERSAL_RUNTIME_IDS.has(pkg.id))
+  const optional = plan.optional.filter(pkg => UNIVERSAL_RUNTIME_IDS.has(pkg.id))
+  const pending = recommended.filter(pkg => pkg.status !== 'Verified')
+  return { recommended, optional, pending, verified: recommended.length - pending.length }
+}

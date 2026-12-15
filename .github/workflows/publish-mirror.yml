@@ -16,12 +16,12 @@ on:
       owner:
         description: Forgejo owner on git.gtahub.st
         required: true
-        default: 'skuza'
+        default: 'nuxsgit'
         type: string
       repo:
         description: Forgejo repository on git.gtahub.st
         required: true
-        default: 'vodka'
+        default: 'razka'
         type: string
 
 permissions:

@@ -68,7 +68,7 @@ test('RDNA 4 profile unlocks FSR 4, WMMA, native FP16, ReBAR and 16 GB telemetry
   assert.equal(p.wmma, true)
   assert.equal(p.nativeFp16, true)
   assert.equal(p.rebarUpload, true)
-  assert.equal(p.maxRecommendedFg, 8)
+  assert.equal(p.maxRecommendedFg, 2)
   assert.equal(p.vramGb, 16)
   assert.equal(radeonProfile(rx9070xt).chip, 'navi48')
   assert.equal(radeonProfile(rx9070xt).gfx, 'gfx1200')
@@ -81,7 +81,7 @@ test('older AMD and non-AMD cards never get RDNA 4-only capabilities', () => {
   assert.equal(rdna3.fsr4, false)
   assert.equal(rdna3.wmma, false)
   assert.equal(rdna3.rebarUpload, true)
-  assert.equal(rdna3.maxRecommendedFg, 4)
+  assert.equal(rdna3.maxRecommendedFg, 2)
   assert.equal(rdna3.vramGb, 24)
   const nvidia = radeonProfile(rtx5070)
   assert.equal(nvidia.isAmd, false)
@@ -126,7 +126,7 @@ test('Radeon feature catalog separates runtime features from Adrenalin driver to
   assert.equal(views.length, RADEON_FEATURES.length)
   const byId = Object.fromEntries(views.map(v => [v.id, v]))
   assert.equal(byId.fsr4.scope, 'runtime')
-  assert.equal(byId.fsr4.active, true)
+  assert.equal(byId.fsr4.capable, true)
   assert.equal(byId.fsr4.locked, false)
   assert.equal(byId.antilag2.scope, 'driver')
   assert.equal(byId.afmf.scope, 'driver')
@@ -136,9 +136,9 @@ test('Radeon feature catalog separates runtime features from Adrenalin driver to
   // On RDNA 3 the RDNA 4-exclusive rows are shown but locked, driver rows stay available.
   const old = Object.fromEntries(radeonFeatureViews(radeonProfile(rx7900xtx)).map(v => [v.id, v]))
   assert.equal(old.fsr4.locked, true)
-  assert.equal(old.fsr4.active, false)
+  assert.equal(old.fsr4.capable, false)
   assert.equal(old.shaders.locked, true)
-  assert.equal(old.antilag2.active, true)
+  assert.equal(old.antilag2.capable, true)
 })
 
 test('Radeon presets emit real settings.ini values', () => {

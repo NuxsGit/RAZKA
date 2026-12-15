@@ -76,6 +76,11 @@ fn hardware_info() -> hardware::Hardware {
 }
 
 #[tauri::command]
+fn video_memory_info() -> Option<hardware::VideoMemory> {
+    hardware::video_memory()
+}
+
+#[tauri::command]
 fn check_path(key: String, path: PathBuf) -> Reply<()> {
     reply(validate_path(&key, &path))
 }
@@ -300,6 +305,8 @@ async fn install_update(
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("github", "https://github.com/NuxsGit/RAZKA"),
     ("kofi", "https://ko-fi.com/benuuk47"),
+    ("issues", "https://github.com/NuxsGit/RAZKA/issues"),
+    ("adrenalin", "https://www.amd.com/en/products/software/adrenalin.html"),
     ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
@@ -433,6 +440,31 @@ fn open_link(name: String) -> Reply<()> {
     })())
 }
 
+/// Opens the installed AMD control panel; RAZKA never edits undocumented
+/// Adrenalin registry values or claims that driver-only toggles were applied.
+#[tauri::command]
+fn open_radeon_software() -> Reply<()> {
+    reply((|| {
+        let roots = ["ProgramFiles", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .map(PathBuf::from);
+        let exe = roots
+            .flat_map(|root| {
+                [
+                    root.join("AMD/CNext/CNext/RadeonSoftware.exe"),
+                    root.join("AMD/CNext/CNext/AMDRadeonSoftware.exe"),
+                ]
+            })
+            .find(|path| path.is_file())
+            .context("AMD Software: Adrenalin Edition is not installed in its standard folder")?;
+        process::command(exe)
+            .spawn()
+            .context("Opening AMD Software: Adrenalin Edition")?;
+        Ok(())
+    })())
+}
+
 #[tauri::command]
 fn list_mods(config: Config) -> mods::ModList {
     mods::list(&config)
@@ -451,6 +483,11 @@ fn change_mod<T>(state: &Launcher, change: impl FnOnce() -> Result<T>) -> Reply<
 #[tauri::command]
 fn check_mods_dir(config: Config, path: PathBuf) -> Reply<PathBuf> {
     reply(mods::validate_extra_dir(&config, &path))
+}
+
+#[tauri::command]
+fn import_mods(state: State<'_, Launcher>, config: Config, files: Vec<PathBuf>) -> Reply<usize> {
+    change_mod(&state, || mods::import_files(&config, &files))
 }
 
 #[tauri::command]
@@ -615,6 +652,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             hardware_info,
+            video_memory_info,
             check_path,
             save_config,
             load_settings,
@@ -634,11 +672,13 @@ fn main() {
             open_cache,
             list_mods,
             check_mods_dir,
+            import_mods,
             toggle_mod,
             open_mods_folder,
             toggle_vise,
             toggle_vise_item,
             open_link,
+            open_radeon_software,
             pc_checks,
             pc_fix,
             find_saves,

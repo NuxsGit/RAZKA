@@ -80,6 +80,8 @@ mod ds_input {
 pub struct LaunchOptions {
     pub console: String,
     pub resolution: String,
+    /// FidelityFX provider preference: auto, 3.1 or 4. Passed to the runtime at launch.
+    pub fsr_version: String,
     pub skip_intro: bool,
     pub stream_budget: Option<u64>,
     pub card_budget: Option<u64>,
@@ -120,6 +122,7 @@ impl Default for LaunchOptions {
         Self {
             console: "series-s".into(),
             resolution: DEFAULT.into(),
+            fsr_version: "auto".into(),
             skip_intro: true,
             stream_budget: None,
             card_budget: None,
@@ -211,11 +214,36 @@ pub struct ImportedPaths {
     pub install_dir: Option<PathBuf>,
 }
 
+/// Adrenalin checklist values. These are user notes for the driver UI, never
+/// presented as settings RAZKA has written to the AMD driver.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct RadeonGuide {
+    pub anti_lag2: bool,
+    pub chill: bool,
+    pub chill_min: u32,
+    pub chill_max: u32,
+    pub boost: bool,
+}
+
+impl Default for RadeonGuide {
+    fn default() -> Self {
+        Self {
+            anti_lag2: true,
+            chill: false,
+            chill_min: 60,
+            chill_max: 120,
+            boost: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Config {
     pub paths: Paths,
     pub launch: LaunchOptions,
+    pub radeon: RadeonGuide,
     pub theme: Theme,
     #[serde(default = "default_language")]
     pub language: String,
@@ -226,6 +254,7 @@ impl Default for Config {
         Self {
             paths: Paths::default(),
             launch: LaunchOptions::default(),
+            radeon: RadeonGuide::default(),
             theme: Theme::default(),
             language: default_language(),
         }
@@ -483,6 +512,15 @@ impl Config {
         ensure!(
             matches!(options.console.as_str(), "series-x" | "series-s"),
             "Choose a console"
+        );
+        ensure!(
+            matches!(options.fsr_version.as_str(), "auto" | "3.1" | "4"),
+            "Choose a supported FidelityFX version"
+        );
+        ensure!(
+            self.radeon.chill_min <= self.radeon.chill_max
+                && self.radeon.chill_max <= 1000,
+            "Radeon Chill frame limits must be between 0 and 1000 FPS"
         );
         ensure!(
             options.resolution == DEFAULT

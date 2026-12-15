@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+
+// Resolve Vite's extensionless imports and stub the hero bitmap for Node.
+registerHooks({
+  resolve(specifier, context, next) {
+    const needsExt = /^\.{1,2}\//.test(specifier) && !/\.[a-z0-9]+$/i.test(specifier)
+    return next(needsExt ? specifier + '.ts' : specifier, context)
+  },
+  load(url, context, next) {
+    if (url.endsWith('.png')) return { format: 'module', shortCircuit: true, source: 'export default ""' }
+    return next(url, context)
+  },
+})
+
+globalThis.document = { documentElement: {} }
+
+const { radeonProfile, effectiveFgValue, selectedFgGenerator } = await import('../src/radeon.ts')
+const { renderDashboard, renderUpscalingLatency } = await import('../src/views/dashboard.ts')
+const { renderRadeonCenter } = await import('../src/views/radeonCenter.ts')
+
+const rx9060xt = {
+  gpu: 'AMD Radeon RX 9060 XT', vendorId: 0x1002, deviceId: 0x7590,
+  vramBytes: 16 * 1024 ** 3, logicalCores: 16, os: 'Windows 11',
+}
+const arcB580 = { ...rx9060xt, gpu: 'Intel Arc B580', vendorId: 0x8086, deviceId: 0xe20b }
+
+const config = {
+  launch: {
+    fsrVersion: 'auto', console: 'series-x', resolution: '1920x1080',
+    asyncCompute: true, lazyPipelines: false,
+  },
+  radeon: { antiLag2: false, chill: false, chillMin: 30, chillMax: 60, boost: false },
+}
+
+function dashboardModel(values) {
+  return {
+    config,
+    values,
+    hardware: rx9060xt,
+    videoMemory: null,
+    telemetry: { startedAt: null, fps: null, frameMs: null },
+    starting: false,
+    stopping: false,
+    profile: radeonProfile(rx9060xt),
+    runtimeStatus: { checked: true, verified: 3, total: 3 },
+    resolutionControl: '',
+    upscalerModeControl: '',
+    facts: '',
+    shaderDrawer: '',
+    shaderResult: '',
+  }
+}
+
+function radeonModel(xessVerified) {
+  return {
+    config,
+    values: { upscaler: 'fsr', upscaler_mode: 'balanced' },
+    hardware: rx9060xt,
+    videoMemory: null,
+    profile: radeonProfile(rx9060xt),
+    nativeAvailable: true,
+    xessVerified,
+    telemetryPanel: '',
+  }
+}
+
+test('XeSS fallback requires a verified runtime instead of offering a DLL that cannot load', () => {
+  const missing = renderRadeonCenter(radeonModel(false))
+  assert.match(missing, /data-action="use-xess-fallback" disabled/)
+  assert.match(missing, /Intel XeSS is not verified on this installation/)
+  assert.match(missing, /libxess\.dll/)
+  const verified = renderRadeonCenter(radeonModel(true))
+  assert.doesNotMatch(verified, /data-action="use-xess-fallback" disabled/)
+  assert.match(verified, /Use only when diagnosing an FSR runtime issue/)
+})
+
+test('a legacy 8x INI request is shown and timed at the real 2x cap on Radeon', () => {
+  assert.equal(selectedFgGenerator({ frame_generator: 'xess' }), 'xess')
+  assert.equal(selectedFgGenerator({ frame_generator: 'fsr' }), 'fsr')
+  assert.equal(effectiveFgValue({ frame_generation: '8x' }, rx9060xt), '2x')
+  assert.equal(effectiveFgValue({ frame_generator: 'xess', frame_generation: '4x' }, rx9060xt), '2x')
+  assert.equal(effectiveFgValue({ frame_generator: 'xess', frame_generation: '4x' }, arcB580), '4x')
+  assert.equal(effectiveFgValue({ frame_generation: 'default' }, rx9060xt), 'default')
+
+  const html = renderDashboard(dashboardModel({
+    upscaler: 'fsr', frame_generator: 'fsr', frame_generation: '8x',
+  }))
+  const button = rate => html.match(new RegExp(`<button[^>]*data-fg-rate="${rate}"[^>]*>`))[0]
+  assert.match(button('2x'), /aria-checked="true"/)
+  assert.doesNotMatch(button('2x'), /disabled/)
+  assert.match(button('8x'), /aria-checked="false"/)
+  assert.match(button('8x'), /disabled/)
+
+  // Latency must use the clamped rate too, never a fictitious 8x pacing.
+  const live = frame_generation => ({
+    ...dashboardModel({ upscaler: 'fsr', frame_generator: 'fsr', frame_generation }),
+    process: { active: true, kind: 'play' },
+    telemetry: { startedAt: Date.now(), fps: 60, frameMs: 16.7, p99Ms: 20, frameSamples: 240 },
+  })
+  assert.equal(renderUpscalingLatency(live('8x')), renderUpscalingLatency(live('2x')))
+})
+
+test('XeSS is presented as a selected target until the Console confirms the loaded provider', () => {
+  const html = renderDashboard(dashboardModel({
+    upscaler: 'xess', frame_generator: 'xess', frame_generation: '2x',
+  }))
+  assert.match(html, /XeSS compatibility mode is selected, not confirmed/)
+  assert.match(html, /XeSS · target/)
+  assert.doesNotMatch(html, /XeSS compatibility mode is active/)
+})

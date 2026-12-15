@@ -783,6 +783,158 @@ fn move_file(from: &Path, to: &Path) -> Result<()> {
     })
 }
 
+/// Copies dropped or picked mod files into their managed folder without
+/// overwriting or executing anything. Native files go to `mods/`; Luau scripts
+/// require an installed VISE tree and go to its configured scripts folder.
+/// Lowercase mod basenames already in `dir`, folding the `.disabled` / `.off`
+/// parking suffixes. `scan` treats `Foo.asi` and `foo.asi` as a conflict; an
+/// import must reject that on case-sensitive volumes too, not only on NTFS.
+fn taken_basenames(
+    dir: &Path,
+    nested_disabled: bool,
+) -> Result<std::collections::HashSet<String>> {
+    let mut taken = std::collections::HashSet::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(taken),
+        Err(e) => return Err(e).with_context(|| format!("Reading {}", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let lower = name.to_ascii_lowercase();
+        if nested_disabled && lower == ".disabled" && entry.file_type()?.is_dir() {
+            for parked in fs::read_dir(entry.path())? {
+                let parked = parked?;
+                if let Some(name) = parked.file_name().to_str() {
+                    taken.insert(name.to_ascii_lowercase());
+                }
+            }
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            continue;
+        }
+        let base = lower
+            .strip_suffix(".disabled")
+            .or_else(|| lower.strip_suffix(".off"))
+            .unwrap_or(&lower);
+        taken.insert(base.to_owned());
+    }
+    Ok(taken)
+}
+
+pub fn import_files(config: &Config, sources: &[PathBuf]) -> Result<usize> {
+    const MAX_BATCH_BYTES: u64 = 128 * 1024 * 1024;
+    ensure!(!sources.is_empty(), "Choose at least one mod file");
+    ensure!(sources.len() <= 32, "Import at most 32 mod files at once");
+    let native_target = open_target(config, "default")?;
+    let mut native_taken = taken_basenames(&native_target, false)?;
+    if let Some(extra) = extra_dir(config)? {
+        native_taken.extend(taken_basenames(&extra, false)?);
+    }
+    let mut script_taken = None;
+    let mut planned = Vec::new();
+    let mut names = std::collections::HashSet::new();
+    let mut total_bytes = 0u64;
+    for source in sources {
+        let source_meta = metadata(source)?.context("Mod file does not exist")?;
+        ensure!(source_meta.is_file(), "{} is not a file", source.display());
+        total_bytes = total_bytes
+            .checked_add(source_meta.len())
+            .context("Mod import size overflow")?;
+        ensure!(
+            total_bytes <= MAX_BATCH_BYTES,
+            "The mod import batch is larger than 128 MiB"
+        );
+        let name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .context("Invalid mod file name")?;
+        ensure!(safe_name(name), "Unsafe mod file name: {name}");
+        let lower = name.to_ascii_lowercase();
+        ensure!(
+            names.insert(lower.clone()),
+            "Two files in this import have the same name: {name}"
+        );
+        let script = ext_is(name, "luau");
+        ensure!(
+            script || native_kind(name).is_some(),
+            "Only .asi, .dll and .luau mods can be imported"
+        );
+        ensure!(
+            script || !runtime_file(name),
+            "Runtime file cannot be imported as a mod: {name}"
+        );
+        let target_dir = if script {
+            open_target(config, "scripts").context("Luau scripts require VISE")?
+        } else {
+            native_target.clone()
+        };
+        if script && script_taken.is_none() {
+            script_taken = Some(taken_basenames(&target_dir, true)?);
+        }
+        let already = if script {
+            script_taken
+                .as_ref()
+                .is_some_and(|taken| taken.contains(&lower))
+        } else {
+            native_taken.contains(&lower)
+        };
+        ensure!(
+            !already,
+            "A mod named {name} is already installed (mod names are case-insensitive)"
+        );
+        let destination = target_dir.join(name);
+        let parked = if script {
+            target_dir.join(".disabled").join(name)
+        } else {
+            target_dir.join(format!("{name}.disabled"))
+        };
+        for path in [
+            &destination,
+            &parked,
+            &target_dir.join(format!("{name}.off")),
+        ] {
+            ensure!(
+                metadata(path)?.is_none(),
+                "{} already exists",
+                path.display()
+            );
+        }
+        ensure!(
+            source.canonicalize().ok().as_ref() != Some(&destination),
+            "This mod is already installed"
+        );
+        planned.push((source, destination));
+    }
+
+    // Copy and flush the complete batch before publishing any destination.
+    // A late read failure therefore cannot leave a half-imported mod pack.
+    let mut staged = Vec::with_capacity(planned.len());
+    for (source, destination) in &planned {
+        let mut input =
+            fs::File::open(source).with_context(|| format!("Opening {}", source.display()))?;
+        let parent = destination
+            .parent()
+            .context("Mod destination has no parent folder")?;
+        let mut scratch = tempfile::NamedTempFile::new_in(parent)?;
+        io::copy(&mut input, scratch.as_file_mut())?;
+        scratch.as_file().sync_all()?;
+        staged.push((scratch, destination));
+    }
+    for (scratch, destination) in staged {
+        scratch
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)
+            .with_context(|| format!("Installing {}", destination.display()))?;
+    }
+    Ok(planned.len())
+}
+
 pub fn set_enabled(config: &Config, path: &Path, enabled: bool) -> Result<PathBuf> {
     let folders = native_folders(config, extra_dir(config), &mut Vec::new());
     let folder = folders
@@ -1215,6 +1367,66 @@ mod tests {
         assert!(open_target(c, "scripts").is_err());
         assert!(!outside.join("nested").exists());
         assert_eq!(fs::read(&file)?, b"keep");
+        Ok(())
+    }
+    #[test]
+    fn imports_a_validated_native_batch_without_overwrites_or_duplicate_names() -> Result<()> {
+        let f = Fixture::new();
+        let outside = tempfile::tempdir()?;
+        let one = outside.path().join("one.asi");
+        let two = outside.path().join("two.dll");
+        fs::write(&one, b"one")?;
+        fs::write(&two, b"two")?;
+        assert_eq!(import_files(&f.config, &[one.clone(), two.clone()])?, 2);
+        assert_eq!(fs::read(f.root.join("mods/one.asi"))?, b"one");
+        assert_eq!(fs::read(f.root.join("mods/two.dll"))?, b"two");
+        assert!(import_files(&f.config, std::slice::from_ref(&one)).is_err());
+
+        let duplicate = outside.path().join("nested/ONE.asi");
+        fs::create_dir(duplicate.parent().unwrap())?;
+        fs::write(&duplicate, b"other")?;
+        let fresh = outside.path().join("fresh.asi");
+        fs::write(&fresh, b"fresh")?;
+        // `ONE.asi` collides with the installed `one.asi` even on a
+        // case-sensitive volume, and nothing from the batch is published.
+        assert!(import_files(&f.config, &[fresh, duplicate]).is_err());
+        // Exact stored names: on NTFS `exists("ONE.asi")` aliases `one.asi`,
+        // so only `read_dir` proves nothing was published under another case.
+        let exact_names = |dir: &Path| -> std::collections::HashSet<String> {
+            fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect()
+        };
+        let installed = exact_names(&f.root.join("mods"));
+        assert!(installed.contains("one.asi"));
+        assert!(!installed.contains("ONE.asi"));
+        assert!(!installed.contains("fresh.asi"));
+        assert_eq!(fs::read(f.root.join("mods/one.asi"))?, b"one");
+
+        let left = outside.path().join("left/case.asi");
+        let right = outside.path().join("right/CASE.asi");
+        fs::create_dir(left.parent().unwrap())?;
+        fs::create_dir(right.parent().unwrap())?;
+        fs::write(&left, b"left")?;
+        fs::write(&right, b"right")?;
+        assert!(import_files(&f.config, &[left, right]).is_err());
+        let installed = exact_names(&f.root.join("mods"));
+        assert!(!installed.contains("case.asi"));
+        assert!(!installed.contains("CASE.asi"));
+
+        // A parked `.disabled` copy also holds its basename, whatever the case.
+        fs::write(f.root.join("mods/parked.asi.disabled"), b"parked")?;
+        let parked = outside.path().join("PARKED.asi");
+        fs::write(&parked, b"new")?;
+        assert!(import_files(&f.config, &[parked]).is_err());
+        assert_eq!(fs::read(f.root.join("mods/parked.asi.disabled"))?, b"parked");
+        let blocked = outside.path().join("runtime.asi");
+        let runtime = outside.path().join("amd_fidelityfx_dx12.dll");
+        fs::write(&blocked, b"blocked")?;
+        fs::write(&runtime, b"runtime")?;
+        assert!(import_files(&f.config, &[blocked.clone(), runtime]).is_err());
+        assert!(!f.root.join("mods/runtime.asi").exists());
         Ok(())
     }
 }
