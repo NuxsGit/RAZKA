@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
@@ -15,10 +16,13 @@ registerHooks({
 })
 
 globalThis.document = { documentElement: {} }
+const { version: appVersion } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+globalThis.__RAZKA_VERSION__ = appVersion
 
 const { radeonProfile, effectiveFgValue, selectedFgGenerator } = await import('../src/radeon.ts')
 const { renderDashboard, renderUpscalingLatency } = await import('../src/views/dashboard.ts')
 const { renderRadeonCenter } = await import('../src/views/radeonCenter.ts')
+const { renderShell } = await import('../src/views/shell.ts')
 
 const rx9060xt = {
   gpu: 'AMD Radeon RX 9060 XT', vendorId: 0x1002, deviceId: 0x7590,
@@ -65,6 +69,11 @@ function radeonModel(xessVerified) {
     telemetryPanel: '',
   }
 }
+
+test('the update rail reports the packaged version instead of a stale hardcoded release', () => {
+  const html = renderShell('Play')
+  assert.match(html, new RegExp(`rail-update-ver mono">v${appVersion.replaceAll('.', '\\.')}<`))
+})
 
 test('XeSS fallback requires a verified runtime instead of offering a DLL that cannot load', () => {
   const missing = renderRadeonCenter(radeonModel(false))

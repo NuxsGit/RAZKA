@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.26.3 - Radeon Edition UI, FSR 4/CAS and fixed RAZKA updates
+
+> **Upgrading from v0.26.2:** that release still queried upstream VODKA and cannot discover this
+> update. Install `RAZKA-v0.26.3-Setup.exe` manually once; v0.26.3 and later check
+> `NuxsGit/RAZKA` for updates automatically.
+
+### Radeon Edition launcher
+- Rebuilt the launcher around the dark Obsidian/crimson Radeon Edition shell, with responsive
+  Dashboard, Console and Radeon Center views down to the 1024×680 minimum window size.
+- Expanded the AMD-only Radeon Center with live DXGI dedicated-VRAM telemetry, Radeon launch
+  profiles, runtime status and direct access to AMD Software: Adrenalin Edition.
+- Added transactional native-mod and VISE script imports with size/count limits, rollback on
+  failure and case-insensitive filename collision protection for Windows/NTFS.
+- Completed the new Radeon, mods and runtime copy across all 12 launcher locales.
+
+### AMD upscaling, sharpening and frame generation
+- Added Auto / FSR 3.1 / FSR 4 selection (`LARP_FSR_VERSION`), preferring FSR 4 on RDNA 4 with
+  FSR 3.1 fallback, plus HDR-aware FidelityFX CAS/RCAS sharpening and safe copy fallbacks.
+- Unified frame-generation capability limits between the launcher and the in-game F10 menu.
+  Unsupported multipliers are no longer offered as working choices, legacy higher INI values are
+  displayed at the real backend cap, and XeSS fallback requires a verified runtime.
+- Kept Series S native Quality at 1280×720 and corrected Series X sub-native upscaler input
+  alignment (2560×1440 Balanced renders at 1488×832).
+
+### Updates, identity and release packaging
+- Fixed update detection to query `NuxsGit/RAZKA` instead of `skuza-oss/vodka`, added endpoint
+  regression coverage and made stable releases fail closed if the updater targets another repo.
+  Release asset URLs, sizes, launcher/runtime pairing and SHA-256 verification remain enforced.
+- Moved the Tauri identifier to `app.nuxsdev.razka`, adopting existing `app.skuza.razka` or
+  `app.skuza.vodka` settings without overwriting an existing RAZKA profile. The update rail now
+  displays the version from `package.json` instead of a hardcoded release number.
+- Declared **NuxsDev** in the launcher and NSIS Windows publisher/version metadata. This is
+  publisher metadata, not Authenticode signing; SHA-256 checksums and SLSA/Sigstore provenance
+  attestations remain the release verification mechanism.
+- Added the optional manual Publish Mirror workflow for synchronized Forgejo releases; GitHub
+  remains the primary update channel and does not depend on the mirror being provisioned.
+
 ## 0.26.2 - RAZKA rebrand, Radeon identity and RDNA 4 frame generation
 
 ### RAZKA rebrand & Radeon identity
