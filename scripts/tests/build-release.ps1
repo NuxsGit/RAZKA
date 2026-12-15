@@ -5,6 +5,23 @@ $fixture = Join-Path $temp ('vodka-package-[local]-' + [guid]::NewGuid().ToStrin
 $packager = Join-Path $fixture 'scripts\build-release.ps1'
 $target = Join-Path $fixture 'target'
 
+# Keep the Windows publisher identity aligned across Tauri's VS_VERSION_INFO,
+# NSIS Add/Remove Programs and the installer/uninstaller version resources.
+# These fields are metadata only; Authenticode signing is a separate trust step.
+$repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).ProviderPath
+$tauri = Get-Content -Raw -LiteralPath (Join-Path $repo 'launcher\src-tauri\tauri.conf.json') | ConvertFrom-Json
+if ($tauri.bundle.publisher -cne 'NuxsDev' -or $tauri.bundle.copyright -cnotmatch 'NuxsDev') {
+    throw 'Tauri Windows version resource must declare NuxsDev as publisher.'
+}
+$nsis = Get-Content -Raw -LiteralPath (Join-Path $repo 'scripts\razka-setup.nsi')
+foreach ($expected in @(
+    '!define PUBLISHER "NuxsDev"',
+    '"CompanyName" "${PUBLISHER}"',
+    'WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "${PUBLISHER}"'
+)) {
+    if (-not $nsis.Contains($expected)) { throw "NSIS publisher identity is missing: $expected" }
+}
+
 function Set-FixtureFile([string]$Name, [string]$Content) {
     $path = Join-Path $fixture $Name
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
