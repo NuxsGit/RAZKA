@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.26.2 - RAZKA rebrand, Radeon identity and RDNA 4 frame generation
 
 ### RAZKA rebrand & Radeon identity
 - Rebranded the launcher, Windows installer (`RAZKA-Setup.exe`, `razka-setup.nsi`), portable
