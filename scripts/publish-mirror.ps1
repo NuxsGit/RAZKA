@@ -3,7 +3,7 @@
 Copies a GitHub release of RAZKA to the git.gtahub.st mirror (Forgejo), which the launcher's updater uses when GitHub is down.
 
 .DESCRIPTION
-Pushes main and all tags to https://git.gtahub.st/skuza/vodka, creates the release for -Tag with the
+Pushes main and all tags to https://git.gtahub.st/nuxsgit/razka, creates the release for -Tag with the
 GitHub release's title and notes (unless it exists), and uploads vodka-win64.zip and SHA256SUMS.txt
 from -Dist, plus the branded razka-<Tag>-win64.zip and RAZKA installer when present in -Dist.
 Every uploaded binary's SHA-256 is checked against SHA256SUMS.txt before anything is uploaded, and
@@ -22,8 +22,8 @@ param(
     [Parameter(Mandatory)][string]$Tag,
     [string]$Dist = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist'),
     [string]$TokenFile = '',
-    [string]$Owner = 'skuza',
-    [string]$Repo = 'vodka',
+    [string]$Owner = 'nuxsgit',
+    [string]$Repo = 'razka',
     [string]$SourceRepo = 'NuxsGit/RAZKA'
 )
 $ErrorActionPreference = 'Stop'
