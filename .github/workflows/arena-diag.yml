@@ -1,8 +1,9 @@
 name: arena-diag (temporary)
 
-# TEMPORARY diagnostic workflow: surfaces rustfmt diffs and Windows build/test
-# errors as check-run annotations so they can be read through the GitHub API.
-# Removed before merging the PR.
+# TEMPORARY diagnostic workflow: surfaces clippy / packaging / check.ps1 exit
+# codes and their real error lines as check-run annotations readable through
+# api.github.com (raw log hosts are unreachable from the coding sandbox).
+# Removed before merging the PR. Kept under 10 annotations in its single step.
 
 on:
   push:
@@ -13,36 +14,11 @@ permissions:
 
 concurrency:
   group: arena-diag-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  fmt-diff:
-    name: diag-rustfmt-diff
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - name: Emit rustfmt diff as annotations
-        run: |
-          cargo fmt --all
-          $diff = (git diff -- '*.rs' | Out-String)
-          if ([string]::IsNullOrWhiteSpace($diff)) {
-            Write-Host '::notice title=RUSTFMT::clean'
-            exit 0
-          }
-          $chunk = 7000
-          for ($i = 0; $i -lt $diff.Length; $i += $chunk) {
-            $len = [Math]::Min($chunk, $diff.Length - $i)
-            $part = $diff.Substring($i, $len)
-            $esc = $part -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
-            Write-Host "::error title=RUSTFMT_DIFF_$i::$esc"
-          }
-
-  rust-errors:
-    name: diag-windows-errors
+  windows:
+    name: diag-windows
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -76,36 +52,38 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Run checks and surface failures as annotations
+      - name: Run clippy, packaging and check.ps1, surfacing real errors
         run: |
-          function Emit-Err([string]$Title, [string]$Text) {
-            $chunk = 7000
-            if ([string]::IsNullOrEmpty($Text)) { $Text = '(no output captured)' }
-            for ($i = 0; $i -lt $Text.Length -and $i -lt 28000; $i += $chunk) {
+          function Emit-Err([string]$Title, [string]$Text, [int]$MaxChunks = 2) {
+            $chunk = 6000
+            if ([string]::IsNullOrWhiteSpace($Text)) { $Text = '(no matching error lines)' }
+            for ($i = 0; $i -lt $Text.Length -and $i -lt ($chunk * $MaxChunks); $i += $chunk) {
               $len = [Math]::Min($chunk, $Text.Length - $i)
               $esc = $Text.Substring($i, $len) -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
               Write-Host "::error title=${Title}_$i::$esc"
             }
           }
           function Select-Errors([string]$Path) {
-            $lines = [IO.File]::ReadAllLines($Path)
-            $hits = Select-String -Path $Path -Pattern 'error(\[|:)|FAILED|panicked at|failures:|Exception|Assert|throw |exit code' -Context 2,18
+            $hits = Select-String -Path $Path -CaseSensitive -Pattern 'test result: FAILED|panicked at|^error|FAILED$|^failures:|assertion `|Exception:|failed with exit code|error\[|error:' -Context 1,14
             $out = ($hits | Out-String)
             if ([string]::IsNullOrWhiteSpace($out)) {
-              $out = ($lines | Select-Object -Last 80) -join "`n"
+              $out = ([IO.File]::ReadAllLines((Resolve-Path $Path)) | Select-Object -Last 60) -join "`n"
             }
             return $out
           }
 
           cargo clippy --workspace --all-targets -- -D warnings *> diag-clippy.log
-          if ($LASTEXITCODE -ne 0) { Emit-Err 'CLIPPY' (Select-Errors 'diag-clippy.log') }
-          else { Write-Host '::notice title=CLIPPY::ok' }
+          $clip = $LASTEXITCODE
+          Write-Host "::notice title=CLIPPY_EXIT::code=$clip"
+          if ($clip -ne 0) { Emit-Err 'CLIPPY' (Select-Errors 'diag-clippy.log') }
 
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\tests\build-release.ps1 *> diag-pkg.log
-          if ($LASTEXITCODE -ne 0) { Emit-Err 'PKG' (Select-Errors 'diag-pkg.log') }
-          else { Write-Host '::notice title=PKG::ok' }
+          $pkg = $LASTEXITCODE
+          Write-Host "::notice title=PKG_EXIT::code=$pkg"
+          if ($pkg -ne 0) { Emit-Err 'PKG' (Select-Errors 'diag-pkg.log') }
 
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check.ps1 *> diag-check.log
-          if ($LASTEXITCODE -ne 0) { Emit-Err 'CHECK' (Select-Errors 'diag-check.log') }
-          else { Write-Host '::notice title=CHECK::ok' }
+          $check = $LASTEXITCODE
+          Write-Host "::notice title=CHECK_EXIT::code=$check"
+          if ($check -ne 0) { Emit-Err 'CHECK' (Select-Errors 'diag-check.log') 3 }
           exit 0

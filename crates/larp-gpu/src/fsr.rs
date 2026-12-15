@@ -362,15 +362,21 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     };
     let override_provider = request != VersionRequest::Auto && selected.is_some();
     let version = title_version(desc);
+    // Build the chain tail first: `version_desc` must be complete before its
+    // address is linked into `backend`, never patched behind a raw pointer.
     let mut version_desc = UpscaleVersion {
-        header: Header::new(ffx::CREATE_UPSCALE_VERSION),
+        header: Header {
+            kind: ffx::CREATE_UPSCALE_VERSION,
+            next: if override_provider {
+                &mut override_desc.header
+            } else {
+                std::ptr::null_mut()
+            },
+        },
         version: version.unwrap_or(0),
     };
     if version.is_some() {
         backend.header.next = &mut version_desc.header;
-        if override_provider {
-            version_desc.header.next = &mut override_desc.header;
-        }
     } else if override_provider {
         backend.header.next = &mut override_desc.header;
     }

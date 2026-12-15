@@ -1390,8 +1390,18 @@ mod tests {
         // `ONE.asi` collides with the installed `one.asi` even on a
         // case-sensitive volume, and nothing from the batch is published.
         assert!(import_files(&f.config, &[fresh, duplicate]).is_err());
-        assert!(!f.root.join("mods/fresh.asi").exists());
-        assert!(!f.root.join("mods/ONE.asi").exists());
+        // Exact stored names: on NTFS `exists("ONE.asi")` aliases `one.asi`,
+        // so only `read_dir` proves nothing was published under another case.
+        let exact_names = |dir: &Path| -> std::collections::HashSet<String> {
+            fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect()
+        };
+        let installed = exact_names(&f.root.join("mods"));
+        assert!(installed.contains("one.asi"));
+        assert!(!installed.contains("ONE.asi"));
+        assert!(!installed.contains("fresh.asi"));
         assert_eq!(fs::read(f.root.join("mods/one.asi"))?, b"one");
 
         let left = outside.path().join("left/case.asi");
@@ -1401,8 +1411,9 @@ mod tests {
         fs::write(&left, b"left")?;
         fs::write(&right, b"right")?;
         assert!(import_files(&f.config, &[left, right]).is_err());
-        assert!(!f.root.join("mods/case.asi").exists());
-        assert!(!f.root.join("mods/CASE.asi").exists());
+        let installed = exact_names(&f.root.join("mods"));
+        assert!(!installed.contains("case.asi"));
+        assert!(!installed.contains("CASE.asi"));
 
         // A parked `.disabled` copy also holds its basename, whatever the case.
         fs::write(f.root.join("mods/parked.asi.disabled"), b"parked")?;
