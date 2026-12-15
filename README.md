@@ -9,8 +9,9 @@
 [![Direct3D 12](https://img.shields.io/badge/Direct3D%2012-Agility%20SDK%201.620.2-0078D4?style=for-the-badge)](#requirements)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=for-the-badge)](LICENSE)
 
-[RAZKA GitHub](https://github.com/NuxsGit/RAZKA) · [Releases](https://github.com/NuxsGit/RAZKA/releases) · [Support NuxsDev (Ko-fi)](https://ko-fi.com/benuuk47) · [Upstream VODKA](https://github.com/skuza-oss/vodka)
+[RAZKA GitHub](https://github.com/NuxsGit/RAZKA) · [Releases](https://github.com/NuxsGit/RAZKA/releases) · [Upstream VODKA](https://github.com/skuza-oss/vodka)
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P1P72AUTZV)
 </div>
 
 ---
