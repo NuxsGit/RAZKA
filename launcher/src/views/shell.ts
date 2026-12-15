@@ -66,7 +66,7 @@ export function renderShell(tab: Tab): string {
               </button>
             </div>
             <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="${tx('Check for updates')}">
-              <span class="rail-update-ver mono">v0.26.2</span>
+              <span class="rail-update-ver mono">v${__RAZKA_VERSION__}</span>
               <span class="rail-update-label">${tx('Check updates')}</span>
               <span class="rail-update-arrow">${icons.refresh}</span>
             </button>
