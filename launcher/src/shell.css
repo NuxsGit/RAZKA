@@ -1,5 +1,5 @@
 /* ============================================================================
- * RAZKA launcher shell: Downhill Revived's layout on VODKA's ember palette.
+ * RAZKA launcher shell primitives; finalized by the Obsidian/Crimson layer.
  *
  * Loaded after style.css and layered over it. Every colour below comes from
  * the 14 theme tokens (theme.css / Palette Studio), so all presets, light ones
@@ -9,7 +9,7 @@
  *   - big page title, label then control on hairline-separated rows;
  *   - the main action (Play / Stop) always at the end of the footer;
  *   - the italic wordmark is the only slanted thing.
- * Sizes are for a 1040x700 window; main.ts zooms the whole page with the window.
+ * The 1360x860 layout is completed by obsidian.css; main.ts zooms the whole page with the window.
  * ============================================================================ */
 
 @font-face {
@@ -286,8 +286,8 @@ select:disabled {
 }
 
 .rail-link {
-  --link-bg: #4641d9;
-  --link-hi: #5752ec;
+  --link-bg: var(--raise);
+  --link-hi: var(--raise-hi);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -303,8 +303,8 @@ select:disabled {
 }
 
 .rail-link.kofi {
-  --link-bg: #1e9fd6;
-  --link-hi: #2db2ea;
+  --link-bg: var(--raise);
+  --link-hi: var(--raise-hi);
 }
 
 .rail-link:hover {

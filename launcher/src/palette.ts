@@ -11,7 +11,7 @@ export interface PalettePreset {
   backendPreset: BackendPresetId
   name: string
   tagline: string
-  scheme: 'dark' | 'light'
+  scheme: 'dark'
   tokens: Record<string, string>
 }
 
@@ -34,169 +34,35 @@ export const THEME_TOKENS: ThemeTokenMeta[] = [
 
 export const CORE_TOKEN_KEYS = ['bg', 'surface', 'fg', 'accent'] as const
 
-export const PALETTE_PRESETS: PalettePreset[] = [
-  {
-    id: 'radeon',
-    backendPreset: 'radeon',
-    name: 'Radeon',
-    tagline: 'Dark graphite & crimson',
-    scheme: 'dark',
-    tokens: {
-      bg: '#0b0b0e',
-      'bg-elevated': '#121216',
-      surface: '#19191f',
-      'surface-hover': '#24242c',
-      border: '#2c2c36',
-      'border-strong': '#474754',
-      fg: '#f5f3f4',
-      'fg-muted': '#aaa4a9',
-      'fg-subtle': '#7a747a',
-      accent: '#ff3b47',
-      'accent-fg': '#180306',
-      ok: '#4ade80',
-      warn: '#fbbf24',
-      danger: '#fb7185',
-    },
+/**
+ * RAZKA Radeon Edition has one intentional identity. Legacy Theme/PresetId
+ * values remain deserializable, but they all resolve to these exact tokens.
+ */
+export const OBSIDIAN_CRIMSON: PalettePreset = {
+  id: 'radeon',
+  backendPreset: 'radeon',
+  name: 'Obsidian / Crimson',
+  tagline: 'RAZKA Radeon Edition',
+  scheme: 'dark',
+  tokens: {
+    bg: '#09090b',
+    'bg-elevated': '#121215',
+    surface: '#18181c',
+    'surface-hover': '#202026',
+    border: '#2a2a30',
+    'border-strong': '#ff3b4e',
+    fg: '#fafafa',
+    'fg-muted': '#8e8e93',
+    'fg-subtle': '#68686f',
+    accent: '#ff3b4e',
+    'accent-fg': '#ffffff',
+    ok: '#72d6a0',
+    warn: '#d6b46a',
+    danger: '#ed1c24',
   },
-  {
-    id: 'ember',
-    backendPreset: 'ember',
-    name: 'Ember',
-    tagline: 'Dark volcanic charcoal & orange',
-    scheme: 'dark',
-    tokens: {
-      bg: '#0c0b0a',
-      'bg-elevated': '#141210',
-      surface: '#1c1917',
-      'surface-hover': '#26221f',
-      border: '#2a2522',
-      'border-strong': '#433b35',
-      fg: '#f5f2ee',
-      'fg-muted': '#a89f96',
-      'fg-subtle': '#736a62',
-      accent: '#f97316',
-      'accent-fg': '#140900',
-      ok: '#4ade80',
-      warn: '#fbbf24',
-      danger: '#f87171',
-    },
-  },
-  {
-    id: 'obsidian',
-    backendPreset: 'obsidian',
-    name: 'Obsidian',
-    tagline: 'Deep matte black',
-    scheme: 'dark',
-    tokens: {
-      bg: '#0c0c0c',
-      'bg-elevated': '#121212',
-      surface: '#181818',
-      'surface-hover': '#222222',
-      border: '#262626',
-      'border-strong': '#3e3e3e',
-      fg: '#f2f2f2',
-      'fg-muted': '#a3a3a3',
-      'fg-subtle': '#6e6e6e',
-      accent: '#f5f5f5',
-      'accent-fg': '#0c0c0c',
-      ok: '#7fa68a',
-      warn: '#bfa06c',
-      danger: '#bf7575',
-    },
-  },
-  {
-    id: 'paper',
-    backendPreset: 'paper',
-    name: 'Paper',
-    tagline: 'Warm editorial white',
-    scheme: 'light',
-    tokens: {
-      bg: '#f7f6f3',
-      'bg-elevated': '#fdfdfc',
-      surface: '#efede8',
-      'surface-hover': '#e5e2db',
-      border: '#dedbd4',
-      'border-strong': '#b5b0a6',
-      fg: '#141413',
-      'fg-muted': '#52504c',
-      'fg-subtle': '#827f78',
-      accent: '#141413',
-      'accent-fg': '#fdfdfc',
-      ok: '#3f6b4b',
-      warn: '#8f6c2e',
-      danger: '#943d3d',
-    },
-  },
-  {
-    id: 'zinc',
-    backendPreset: 'zinc',
-    name: 'Zinc',
-    tagline: 'Cool neutral dark',
-    scheme: 'dark',
-    tokens: {
-      bg: '#18181b',
-      'bg-elevated': '#1f1f23',
-      surface: '#27272c',
-      'surface-hover': '#313138',
-      border: '#32323a',
-      'border-strong': '#4d4d59',
-      fg: '#f4f4f6',
-      'fg-muted': '#a1a1aa',
-      'fg-subtle': '#71717a',
-      accent: '#f4f4f6',
-      'accent-fg': '#18181b',
-      ok: '#7ea68d',
-      warn: '#c2a46e',
-      danger: '#c2787c',
-    },
-  },
-  {
-    id: 'chalk',
-    backendPreset: 'chalk',
-    name: 'Chalk',
-    tagline: 'Crisp studio gray',
-    scheme: 'light',
-    tokens: {
-      bg: '#e6e6e4',
-      'bg-elevated': '#f0f0ee',
-      surface: '#dcdcd9',
-      'surface-hover': '#d0d0cc',
-      border: '#c4c4c0',
-      'border-strong': '#92928d',
-      fg: '#171717',
-      'fg-muted': '#4a4a48',
-      'fg-subtle': '#72726f',
-      accent: '#1a1a1a',
-      'accent-fg': '#f5f5f3',
-      ok: '#386144',
-      warn: '#876428',
-      danger: '#8c3838',
-    },
-  },
-  {
-    id: 'ink',
-    backendPreset: 'obsidian',
-    name: 'Ink',
-    tagline: 'Pure high-contrast B&W',
-    scheme: 'dark',
-    tokens: {
-      bg: '#000000',
-      'bg-elevated': '#080808',
-      surface: '#111111',
-      'surface-hover': '#1d1d1d',
-      border: '#2c2c2c',
-      'border-strong': '#686868',
-      fg: '#ffffff',
-      'fg-muted': '#c2c2c2',
-      'fg-subtle': '#808080',
-      accent: '#ffffff',
-      'accent-fg': '#000000',
-      ok: '#ffffff',
-      warn: '#b8b8b8',
-      danger: '#ffffff',
-    },
-  },
-]
+}
+
+export const PALETTE_PRESETS: PalettePreset[] = [OBSIDIAN_CRIMSON]
 
 const HEX_RE = /^#[\da-f]{6}$/i
 
@@ -208,60 +74,27 @@ export function normalizeHex(value: string): string {
   return value.trim().toLowerCase()
 }
 
-export function getPreset(id: PresetId): PalettePreset {
-  return PALETTE_PRESETS.find(preset => preset.id === id) ?? PALETTE_PRESETS[0]
+export function getPreset(_id: PresetId): PalettePreset {
+  return OBSIDIAN_CRIMSON
 }
 
-const INK_PRESET = getPreset('ink')
-
-function matchesPresetColors(colors: Values, preset: PalettePreset): boolean {
-  return THEME_TOKENS.every(({ key }) => {
-    const actual = colors[key]
-    return typeof actual === 'string' && actual.toLowerCase() === preset.tokens[key].toLowerCase()
-  })
-}
-
-export function detectActivePreset(theme: Theme): PresetId {
-  if (theme.preset === 'obsidian' && matchesPresetColors(theme.colors, INK_PRESET)) {
-    return 'ink'
-  }
-  const found = PALETTE_PRESETS.find(
-    preset => preset.id !== 'ink' && preset.backendPreset === theme.preset,
-  )
-  return found ? found.id : 'radeon'
+export function detectActivePreset(_theme: Theme): PresetId {
+  return 'radeon'
 }
 
 export function hasCustomTokenOverrides(theme: Theme): boolean {
-  const active = detectActivePreset(theme)
-  if (active === 'ink') return false
-  return Object.keys(theme.colors).length > 0
+  return THEME_TOKENS.some(({ key }) => {
+    const value = theme.colors[key]
+    return value != null && normalizeHex(value) !== OBSIDIAN_CRIMSON.tokens[key]
+  })
 }
 
-export function buildThemeForPreset(id: PresetId): Theme {
-  const preset = getPreset(id)
-  if (id === 'ink' || id === 'radeon') {
-    return {
-      preset: preset.backendPreset,
-      colors: { ...preset.tokens },
-    }
-  }
-  return {
-    preset: preset.backendPreset,
-    colors: {},
-  }
+export function buildThemeForPreset(_id: PresetId): Theme {
+  return { preset: 'radeon', colors: { ...OBSIDIAN_CRIMSON.tokens } }
 }
 
-export function resolveEffectiveTokens(theme: Theme): Record<string, string> {
-  const active = detectActivePreset(theme)
-  const base = getPreset(active).tokens
-  const resolved: Record<string, string> = { ...base }
-  for (const { key } of THEME_TOKENS) {
-    const override = theme.colors[key]
-    if (override && isValidHex(override)) {
-      resolved[key] = normalizeHex(override)
-    }
-  }
-  return resolved
+export function resolveEffectiveTokens(_theme: Theme): Record<string, string> {
+  return { ...OBSIDIAN_CRIMSON.tokens }
 }
 
 export function contrastInkForHex(hex: string): string {
@@ -270,29 +103,25 @@ export function contrastInkForHex(hex: string): string {
   const g = Number.parseInt(clean.slice(2, 4), 16)
   const b = Number.parseInt(clean.slice(4, 6), 16)
   const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
-  return luminance > 0.54 ? '#0c0c0c' : '#ffffff'
+  return luminance > 0.54 ? '#09090b' : '#ffffff'
 }
 
-export function applyThemeToDocument(theme: Theme): void {
+export function applyThemeToDocument(_theme: Theme): void {
   const root = document.documentElement
-  const active = detectActivePreset(theme)
-  root.dataset.theme = active
-  const resolved = resolveEffectiveTokens(theme)
+  root.dataset.theme = 'radeon'
   for (const { key } of THEME_TOKENS) {
-    const custom = theme.colors[key]
-    if (custom && isValidHex(custom)) {
-      root.style.setProperty('--' + key, normalizeHex(custom))
-    } else if (active === 'ink') {
-      root.style.setProperty('--' + key, resolved[key])
-    } else {
-      root.style.removeProperty('--' + key)
-    }
+    // CSS owns the RGBA hairline; config stores a serializable solid equivalent.
+    root.style.removeProperty('--' + key)
   }
 }
 
-export function formatCssTokensSnippet(theme: Theme): string {
-  const active = getPreset(detectActivePreset(theme))
-  const resolved = resolveEffectiveTokens(theme)
+export function formatCssTokensSnippet(_theme: Theme): string {
+  const resolved = resolveEffectiveTokens(buildThemeForPreset('radeon'))
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* RAZKA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* RAZKA Launcher — Obsidian / Crimson */\n:root {\n  color-scheme: dark;\n${lines.join('\n')}\n}\n`
+}
+
+/** Used by tests and migration diagnostics without mutating caller data. */
+export function matchesObsidianCrimson(colors: Values): boolean {
+  return THEME_TOKENS.every(({ key }) => normalizeHex(colors[key] ?? '') === OBSIDIAN_CRIMSON.tokens[key])
 }

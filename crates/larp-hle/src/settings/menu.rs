@@ -152,25 +152,72 @@ fn pick(index: usize) -> Pick {
     index.checked_sub(1)
 }
 
-/// Hide Native when the active profile, output or backend cannot use it.
+/// Hide choices the active profile, output or backend cannot really use.
+/// `fg_cap` counts generated frames (1 = 2x); the INI still accepts higher
+/// rates for DLSS/XeSS on Arc and for moving a file between GPUs.
+fn hidden_with(
+    def: &larp_game::settings::Setting,
+    index: usize,
+    native_available: bool,
+    fg_cap: u32,
+) -> bool {
+    let native_hidden = matches!(def.target, Target::UpscalerScale)
+        && pick(index).is_some_and(|i| def.choices[i].value == 1.0)
+        && !native_available;
+    let fg_hidden = matches!(def.target, Target::FrameGeneration)
+        && pick(index).is_some_and(|i| def.choices[i].value > f64::from(fg_cap));
+    native_hidden || fg_hidden
+}
+
 /// Recheck on confirmation too, in case the backend changed while editing.
 fn hidden(def: &larp_game::settings::Setting, index: usize) -> bool {
-    matches!(def.target, Target::UpscalerScale)
-        && pick(index).is_some_and(|i| def.choices[i].value == 1.0)
-        && !larp_gpu::dlss::native_available()
+    hidden_with(
+        def,
+        index,
+        larp_gpu::dlss::native_available(),
+        larp_gpu::dlssfg::menu_cap(),
+    )
+}
+
+/// Effective starting point when a saved choice is unavailable on this backend.
+fn fallback_edit(def: &larp_game::settings::Setting) -> usize {
+    let choice = if def.target == Target::FrameGeneration {
+        "2x"
+    } else {
+        "quality"
+    };
+    index(def.choices.iter().position(|c| c.text == choice))
 }
 
 /// The next choice from `from` by `step` (1 or `n - 1`) of `n`, past those
 /// the menu leaves out.
-fn step_choice(def: &larp_game::settings::Setting, from: usize, step: usize, n: usize) -> usize {
+fn step_choice_with(
+    def: &larp_game::settings::Setting,
+    from: usize,
+    step: usize,
+    n: usize,
+    native_available: bool,
+    fg_cap: u32,
+) -> usize {
     let mut at = from;
     for _ in 0..n {
         at = (at + step) % n;
-        if !hidden(def, at) {
+        if !hidden_with(def, at, native_available, fg_cap) {
             break;
         }
     }
     at
+}
+
+fn step_choice(def: &larp_game::settings::Setting, from: usize, step: usize, n: usize) -> usize {
+    step_choice_with(
+        def,
+        from,
+        step,
+        n,
+        larp_gpu::dlss::native_available(),
+        larp_gpu::dlssfg::menu_cap(),
+    )
 }
 
 /// The menu's share of a poll of the input (without raw keyboard keys).
@@ -633,7 +680,7 @@ fn act_on(s: &mut State, act: u32) {
                 // A saved Native may have come from a different profile.
                 // Open on the effective choice without overwriting the file.
                 s.menu.edit = Some(if hidden(opt.def, current) {
-                    index(opt.def.choices.iter().position(|c| c.text == "quality"))
+                    fallback_edit(opt.def)
                 } else {
                     current
                 });
@@ -1132,6 +1179,44 @@ fn show(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fsr_and_non_arc_xess_menu_cannot_reach_4x_or_8x_from_a_saved_2x() {
+        let def = larp_game::settings::SETTINGS
+            .iter()
+            .find(|setting| setting.target == Target::FrameGeneration)
+            .unwrap();
+        let n = def.choices.len() + 1;
+        assert_eq!(n, 9, "Default plus off, 2x through 8x");
+
+        for cap in [1, larp_gpu::dlssfg::MOST_GENERATED] {
+            // Menu indices: 0 Default, 1 off, 2 = 2x, .., 8 = 8x.
+            for menu_index in 0..n {
+                let hidden = hidden_with(def, menu_index, true, cap);
+                assert_eq!(
+                    hidden,
+                    pick(menu_index).is_some_and(|i| def.choices[i].value > f64::from(cap)),
+                    "menu index {menu_index} at cap {cap}"
+                );
+                if !hidden {
+                    for step in [1, n - 1] {
+                        let next = step_choice_with(def, menu_index, step, n, true, cap);
+                        assert!(!hidden_with(def, next, true, cap));
+                    }
+                }
+            }
+        }
+        // Regression from the RX 9060 XT log: a saved 2x used to walk to 8x/4x.
+        // At FSR's cap of one generated frame, 2x wraps to Default instead.
+        assert_eq!(step_choice_with(def, 2, 1, n, true, 1), 0);
+        assert_eq!(step_choice_with(def, 2, n - 1, n, true, 1), 1);
+        assert_eq!(step_choice_with(def, 2, 1, n, true, 3), 3);
+        // A legacy 8x opens on the effective 2x without rewriting the file,
+        // and confirmation of an out-of-cap index is refused by `hidden`.
+        assert_eq!(fallback_edit(def), 2);
+        assert_eq!(pick(fallback_edit(def)), Some(1));
+        assert!(hidden_with(def, 8, true, 1));
+    }
 
     #[test]
     fn reflection_quality_waits_for_restart_in_both_directions() {

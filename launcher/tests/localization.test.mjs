@@ -79,6 +79,24 @@ test('DLSS preview follows the output resolution on both profiles', () => {
   assert.equal(renderDimensions('series-s', 'default', 'performance', 'off', true), '')
 })
 
+test('FSR render-size targets stay aligned and universal across GPU vendors', () => {
+  const sizes = {
+    native: '1920×1080', 'ultra quality': '1472×832', quality: '1280×720',
+    balanced: '1120×624', performance: '960×544', 'ultra performance': '640×368', default: '960×544',
+  }
+  for (const nvidia of [false, true]) {
+    for (const [mode, expected] of Object.entries(sizes)) {
+      const seriesS = mode === 'native' ? sizes.quality : expected
+      assert.equal(renderDimensions('series-s', '1920x1080', mode, 'fsr', nvidia), seriesS, `Series S ${mode} nvidia=${nvidia}`)
+      assert.equal(renderDimensions('series-x', '1920x1080', mode, 'fsr', nvidia), expected, `Series X ${mode} nvidia=${nvidia}`)
+    }
+    assert.equal(renderDimensions('series-x', '3840x2160', 'performance', 'fsr', nvidia), '1920×1088')
+    assert.equal(renderDimensions('series-x', '2560x1440', 'balanced', 'fsr', nvidia), '1488×832')
+  }
+  assert.equal(renderDimensions('series-s', '1920x1080', 'performance', 'xess', false), '960×544')
+  assert.equal(renderDimensions('series-s', '1920x1080', 'performance', 'off', false), '')
+})
+
 test('PlayStation input uses one localized select and preserves effects while SDL is selected', async () => {
   const [input, ...effects] = dualsenseFields
   assert.equal(input, 'dsInput')
@@ -228,7 +246,7 @@ function requiredMessages() {
     }
   }
   const settings = read('../../crates/larp-game/src/settings.rs')
-  for (const file of ['main', 'controls', 'ui', 'palette', 'backend-text', 'mods', 'shaderStats', 'legacyMigration']) {
+  for (const file of ['main', 'controls', 'ui', 'palette', 'backend-text', 'mods', 'shaderStats', 'legacyMigration', 'radeonCopy', 'radeonProfiles', 'telemetryModel', 'views/shell', 'views/dashboard', 'views/radeonCenter', 'views/console']) {
     const root = ts.createSourceFile(file + '.ts', read('../src/' + file + '.ts'), ts.ScriptTarget.Latest, true)
     if (file === 'main') for (const label of titleChoiceLabels(root, settings)) required.add(label)
     function scan(node) {
@@ -241,7 +259,7 @@ function requiredMessages() {
         const call = ts.isCallExpression(parent) && (
           (['t', 'tx', 'backendText'].includes(parent.expression.getText()) && parent.arguments[0] === expr) ||
           (['renderSwitch', 'renderChoices'].includes(parent.expression.getText()) && parent.arguments[2] === expr) ||
-          (parent.expression.getText() === 'renderBindingSwitch' && parent.arguments.indexOf(expr) > 0)
+          (['renderBindingSwitch', 'guideSwitch'].includes(parent.expression.getText()) && parent.arguments.indexOf(expr) > 0)
         )
         // Status fields reach backendText later, including conditional path details.
         const field = ts.isPropertyAssignment(parent) && parent.initializer === expr &&
@@ -249,7 +267,8 @@ function requiredMessages() {
             ['TITLE_CASE', 'friendlyDescriptions'].includes(parent.parent.parent.name?.getText()))
         const pathError = ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
           p.right === node && ts.isPropertyAccessExpression(p.left) && p.left.name.text === 'reason'
-        if (call || field || pathError || (file === 'backend-text' && ts.isArrayLiteralExpression(p))) required.add(node.text)
+        const presetField = file === 'radeonProfiles' && ts.isPropertyAssignment(parent) && parent.initializer === expr && /^(name|shortName)$/.test(parent.name.getText())
+        if (call || field || presetField || pathError || (file === 'backend-text' && ts.isArrayLiteralExpression(p))) required.add(node.text)
       }
       ts.forEachChild(node, scan)
     }
@@ -533,6 +552,41 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
       assert.ok(message.includes('SDL3 3.4.20') && !message.includes(reason), code + ' ' + message)
       if (reason.startsWith('HTTP')) assert.ok(message.includes('503'))
     }
+  }
+})
+
+test('Radeon long-form copy is really translated and superseded keys are purged', async () => {
+  const longCopy = new Set()
+  for (const file of ['radeonCopy', 'radeonProfiles', 'views/dashboard', 'views/radeonCenter']) {
+    const root = ts.createSourceFile(file, read('../src/' + file + '.ts'), ts.ScriptTarget.Latest, true)
+    const scan = node => {
+      if (ts.isStringLiteralLike(node) && node.text.length > 45) {
+        let expr = node
+        while (ts.isConditionalExpression(expr.parent) && expr.parent.condition !== expr) expr = expr.parent
+        const parent = expr.parent
+        const call = ts.isCallExpression(parent) && (
+          (['t', 'tx'].includes(parent.expression.getText()) && parent.arguments[0] === expr) ||
+          (parent.expression.getText() === 'guideSwitch' && parent.arguments.indexOf(expr) > 0)
+        )
+        if (call) longCopy.add(node.text)
+      }
+      ts.forEachChild(node, scan)
+    }
+    scan(root)
+  }
+  assert.ok(longCopy.size >= 25, `expected the Radeon copy set, got ${longCopy.size}`)
+  const superseded = [
+    'Estimate on a 60 FPS real-frame baseline',
+    'XeSS compatibility mode is active. Choose an FSR target above or use Restore FSR Auto in the Radeon Control Center to return to FidelityFX.',
+    'Game Default (TAAU) is active. Choose an FSR target above to enable FidelityFX upscaling.',
+  ]
+  for (const code of languages) {
+    const catalog = (await import('../src/locales/' + code + '.ts')).default
+    for (const key of longCopy) {
+      assert.ok(catalog[key]?.trim() && catalog[key] !== key, code + ' untranslated: ' + key)
+    }
+    for (const key of superseded) assert.ok(!Object.hasOwn(catalog, key), code + ' stale: ' + key)
+    assert.ok(catalog.Mod && catalog.Plugin && catalog.Script, code + ' singular nouns')
   }
 })
 

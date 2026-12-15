@@ -263,6 +263,31 @@ pub fn offered() -> Result<(Generator, u32), String> {
         })
 }
 
+/// FSR interpolates one frame (2x), including at the title screen before its
+/// first dispatch has reported an offer.
+fn fsr_menu_cap(offered: Option<u32>) -> u32 {
+    match offered {
+        Some(most) if most > 0 => clamp_generated(most),
+        _ => FSR_MOST,
+    }
+}
+
+/// The most frames the selected generator really offers on this GPU, for
+/// menus: XeSS when asked for (Intel caps non-Arc GPUs at one), FSR's one
+/// interpolated frame, and the layer ceiling for DLSS/MFG. A default choice
+/// counts as DLSS only on NVIDIA or once Streamline can generate; elsewhere
+/// FSR is the backend even before its first frame. INI parsing keeps the full
+/// range so a file can move between GPUs without being rewritten.
+pub fn menu_cap() -> u32 {
+    match ASKED_GENERATOR.load(Relaxed) {
+        3 => crate::xefg::menu_cap(),
+        2 => fsr_menu_cap(offered_by(Generator::Fsr).ok()),
+        1 => MOST_GENERATED,
+        _ if crate::host::vendor_id() == 0x10de || can(Generator::Dlss) => MOST_GENERATED,
+        _ => fsr_menu_cap(offered_by(Generator::Fsr).ok()),
+    }
+}
+
 /// Asks for `count` frames generated to each of the title's (0: off), from
 /// any thread at any time; taken at the title's next present. What will be
 /// generated: `count` within what [`offered`] says, 0 where it offers none.
@@ -2497,6 +2522,16 @@ mod tests {
         Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status,
         recent_presents,
     };
+
+    #[test]
+    fn fsr_menu_cap_is_one_generated_frame_even_before_the_first_dispatch() {
+        use super::{FSR_MOST, fsr_menu_cap};
+        assert_eq!(FSR_MOST, 1);
+        assert_eq!(fsr_menu_cap(None), 1);
+        assert_eq!(fsr_menu_cap(Some(0)), 1);
+        assert_eq!(fsr_menu_cap(Some(1)), 1);
+        assert_eq!(fsr_menu_cap(Some(u32::MAX)), 7);
+    }
 
     #[test]
     fn generated_frame_requests_clamp_to_the_8x_layer_ceiling() {

@@ -337,7 +337,6 @@ export const launchFields: LaunchFieldMeta[] = [
 export const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'graphics', label: 'Graphics' },
   { id: 'upscaling', label: 'Upscaling & Frame Gen' },
-  { id: 'radeon', label: 'Radeon' },
   { id: 'keybinds', label: 'Controls' },
   { id: 'game', label: 'Game & Paths' },
   { id: 'advanced', label: 'Advanced' },
@@ -488,12 +487,9 @@ export const worldFields: string[] = ['draw_scale', 'crowd_density', 'traffic_de
 export const upscalingTabFields: string[] = [
   'upscaler',
   'upscaler_mode',
-  'ray_reconstruction',
   'upscaler_sharpening',
+  'upscaler_sharpener',
   'frame_generation',
-  'frame_generator',
-  'useMfgUnlocker',
-  'reflex',
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
@@ -502,9 +498,6 @@ export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir'
 
 /** Advanced tuning fields moved cleanly out of everyday tabs. */
 export const advancedEngineFields: string[] = [
-  'dlssPreset',
-  'dlssInt8',
-  'upscaler_sharpener',
   'asyncCompute',
   'prepareMode',
   'lazyPipelines',
@@ -522,7 +515,7 @@ export const advancedEngineFields: string[] = [
   'sync_interval',
 ]
 
-export const advancedOverrideFields: string[] = ['mfgUnlocker', 'ultimateEdition', 'viceCityPack']
+export const advancedOverrideFields: string[] = ['ultimateEdition', 'viceCityPack']
 
 /** Friendly player-facing description overrides for common settings.ini fields. */
 export const friendlyDescriptions: Record<string, string> = {
@@ -531,12 +524,12 @@ export const friendlyDescriptions: Record<string, string> = {
   resolution: 'Higher resolutions look sharper and use more video memory.',
   frame_rate: 'Limits FPS for steadier motion.',
   upscaler: 'Boosts FPS by rendering fewer pixels.',
-  upscaler_mode: 'Choose Quality for detail, Performance for speed or DLAA for native resolution.',
+  upscaler_mode: 'Choose Quality for detail, Performance for speed or Native AA for full resolution.',
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
   upscaler_sharpening: 'Adjusts edge sharpness after upscaling.',
   upscaler_sharpener: 'RCAS reduces halos. CAS brings out fine detail.',
   frame_generation: 'Adds extra frames for smoother motion.',
-  frame_generator: 'DLSS needs an RTX card. FSR works on most GPUs.',
+  frame_generator: 'FSR and XeSS Frame Generation run at 2× on Radeon.',
   reflex: 'Reduces the delay between input and what you see.',
   texture_detail: 'Lower this if you run out of video memory.',
   motion_blur: 'Blurs movement to make it look smoother.',
@@ -586,10 +579,17 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   ],
   frame_rate: [
     { value: 'default', label: 'Auto' },
+    { value: 'off', label: 'Off' },
     { value: '20', label: '20' },
     { value: '30', label: '30' },
     { value: '40', label: '40' },
     { value: '60', label: '60' },
+    { value: '75', label: '75' },
+    { value: '90', label: '90' },
+    { value: '120', label: '120' },
+    { value: '144', label: '144' },
+    { value: '165', label: '165' },
+    { value: '240', label: '240' },
   ],
   upscaler: [
     { value: 'default', label: 'Auto' },
@@ -737,7 +737,8 @@ export function renderDimensions(profile: string, resolution: string, mode: stri
   const effective = mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
   const scale = renderScales.get(effective)
   if (!scale || !/^\d+x\d+$/.test(output) || !['dlss', 'fsr', 'xess'].includes(backend)) return ''
-  const unit = backend === 'dlss' && scale === 1 ? 1 : 16
+  // Native AA keeps every output pixel; only downscaled backends need 16 px alignment.
+  const unit = scale === 1 ? 1 : 16
   return output.split('x').map(Number).map(side =>
     Math.max(1, Math.min(Math.floor(side / unit), Math.round(side * Math.fround(scale) / unit))) * unit
   ).join('×')

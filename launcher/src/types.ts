@@ -14,13 +14,14 @@ export type Language =
   | 'pl'
   | 'tr'
   | 'ko'
-export type Tab = 'Play' | 'Setup' | 'Settings' | 'Mods' | 'Runtimes' | 'Console'
+export type Tab = 'Play' | 'Radeon' | 'Setup' | 'Settings' | 'Mods' | 'Runtimes' | 'Console'
 export type ProcessKind = 'play' | 'shaders' | 'profile'
 export type SettingsTab = 'graphics' | 'upscaling' | 'radeon' | 'keybinds' | 'game' | 'advanced'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
 export type AutoCenterMode = 'auto' | 'off' | 'on'
-export type LogFilter = 'all' | 'game' | 'shaders'
+export type LogFilter = 'all' | 'info' | 'warn' | 'error' | 'shaders'
+export type FsrVersion = 'auto' | '3.1' | '4'
 export type PresetId = 'radeon' | 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk' | 'ink'
 export type BackendPresetId = 'radeon' | 'ember' | 'obsidian' | 'paper' | 'zinc' | 'chalk'
 
@@ -37,6 +38,7 @@ export interface Paths {
 export interface LaunchOptions {
   console: string
   resolution: string
+  fsrVersion: FsrVersion
   skipIntro: boolean
   streamBudget: number | null
   cardBudget: number | null
@@ -76,9 +78,18 @@ export interface Theme {
   colors: Values
 }
 
+export interface RadeonGuide {
+  antiLag2: boolean
+  chill: boolean
+  chillMin: number
+  chillMax: number
+  boost: boolean
+}
+
 export interface Config {
   paths: Paths
   launch: LaunchOptions
+  radeon: RadeonGuide
   theme: Theme
   language: Language
 }
@@ -124,12 +135,18 @@ export interface UpdateProgress {
   total: number | null
 }
 
+export interface VideoMemory {
+  usedBytes: number
+  budgetBytes: number
+}
+
 export interface Hardware {
   gpu: string | null
   vendorId: number | null
   /** PCI device id from DXGI (native AMD generation / RDNA 4 detection). */
   deviceId?: number | null
   vramBytes: number | null
+  memory?: VideoMemory | null
   logicalCores: number
   os: string
 }
@@ -152,6 +169,7 @@ export interface LogLine {
 
 export interface StoredLogLine extends LogLine {
   category: 'game' | 'shaders'
+  level: 'info' | 'warn' | 'error'
   timestamp: string
 }
 

@@ -1,6 +1,7 @@
 //! Sharpening of the upscaled picture, one strength for whichever upscaler
 //! answers the title's (the layer's settings, [`ask`]): FSR sharpens with
-//! its own RCAS, given the strength in its dispatch (`crate::fsr`); DLSS
+//! its own RCAS, given the strength in its dispatch (`crate::fsr`), or writes
+//! to the same scratch target when AMD CAS is selected; DLSS
 //! has no sharpening of its own, so a compute pass of ours runs directly on
 //! DLSS's output using either **AMD FidelityFX RCAS** (default, with
 //! anti-ringing + denoise) or **AMD FidelityFX CAS** (contrast-adaptive
@@ -17,10 +18,10 @@
 //! HDR with a local neighborhood radiance ceiling so highlights stay crisp
 //! without fireflies or halo rings.
 //!
-//! # Zero-copy dispatch ([`prepare_dlss_target`], [`record_from`])
+//! # Zero-copy dispatch ([`prepare_upscaled_target`], [`record_from`])
 //!
-//! DLSS writes directly into our scratch UAV texture (`src`), then this pass
-//! reads `src` (`SRV`) and writes the sharpened image straight into the
+//! FSR (CAS mode) or DLSS writes directly into our scratch UAV texture (`src`),
+//! then this pass reads `src` (`SRV`) and writes the sharpened image into the
 //! title's `output` (`UAV`) with zero full-frame copy.
 
 use std::ffi::c_void;
@@ -31,10 +32,12 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
-use crate::barriers::{ACCESS_SHADER_RESOURCE, LAYOUT_UNORDERED_ACCESS};
+use crate::barriers::{
+    ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, ACCESS_SHADER_RESOURCE, LAYOUT_UNORDERED_ACCESS,
+};
 use crate::host::HostList;
 
-/// Which sharpening filter runs on DLSS's output ([`ask_mode`]).
+/// Which sharpening filter runs on the upscaled output ([`ask_mode`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Mode {
@@ -68,7 +71,7 @@ impl Mode {
 /// The strength asked for, 0 (off) to 1, as an `f32`'s bits.
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
-/// Which DLSS sharpening filter is selected (`Mode::Rcas` by default).
+/// Which upscaling sharpening filter is selected (`Mode::Rcas` by default).
 static MODE: AtomicU32 = AtomicU32::new(Mode::Rcas as u32);
 
 /// Asks for a strength, 0 (off) to 1; taken at the next dispatch.
@@ -86,13 +89,13 @@ pub fn strength() -> f32 {
     f32::from_bits(ASKED.load(Relaxed))
 }
 
-/// Selects the sharpening filter used on DLSS output (`0` = RCAS, `1` = CAS);
+/// Selects the sharpening filter used on the upscaled output (`0` = RCAS, `1` = CAS);
 /// taken at the next dispatch.
 pub fn ask_mode(mode: u32) {
     MODE.store(Mode::from_u32(mode) as u32, Relaxed);
 }
 
-/// The currently selected DLSS sharpening filter.
+/// The currently selected upscaling sharpening filter.
 pub fn mode() -> Mode {
     Mode::from_u32(MODE.load(Relaxed))
 }
@@ -108,9 +111,11 @@ const FIRST: [u32; 6] = [0; 6];
 
 /// Why the pass was given up for the run.
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
-/// The frame of the last DLSS evaluation ([`prepare_dlss_target`]; 0: none yet)
-/// and whether it was linear HDR.
-static LAST_DLSS: AtomicU64 = AtomicU64::new(0);
+/// The frame of the last recorded compute pass (0: none yet) and its colour space.
+static LAST_UPSCALED: AtomicU64 = AtomicU64::new(0);
+static LAST_FSR_CAS: AtomicU64 = AtomicU64::new(0);
+/// FSR CAS fallback: 0 none, 1 internal RCAS, 2 unsharpened scratch copy.
+static FSR_CAS_FALLBACK: AtomicU32 = AtomicU32::new(0);
 static HDR: AtomicBool = AtomicBool::new(false);
 /// Passes recorded since the last report; scratch textures made since start.
 static PASSES: AtomicU64 = AtomicU64::new(0);
@@ -119,7 +124,7 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
         tracing::warn!(
-            "sharpening: DLSS sharpening given up for the run; DLSS's picture is not sharpened: {why}"
+            "sharpening: compute sharpening given up for the run; DLSS stays unsharpened and FSR CAS uses its RCAS fallback: {why}"
         );
     }
 }
@@ -501,7 +506,7 @@ impl Pass {
             filter = mode.label(),
             space = if hdr { "linear HDR" } else { "SDR" },
             strength = strength(),
-            "sharpening: {} on DLSS's picture; scratch target made",
+            "sharpening: {} on the upscaled picture; scratch target made",
             mode.label(),
         );
         *copy = Some(made.clone());
@@ -530,17 +535,15 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
         && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE.0 != 0
 }
 
-/// Prepares our scratch UAV texture for DLSS to write directly into when
+/// Prepares our scratch UAV texture for FSR or DLSS to write directly into when
 /// sharpening is active, avoiding a full-frame CopyTextureRegion and barriers
 /// on the title's output texture. Returns the scratch texture paired with the
 /// captured strength and filter mode so `record_from` always runs with the
 /// exact pipeline validated here.
-pub(crate) fn prepare_dlss_target(
+pub(crate) fn prepare_upscaled_target(
     output: *mut c_void,
     hdr: bool,
 ) -> Option<(ID3D12Resource, f32, Mode)> {
-    LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
-    HDR.store(hdr, Relaxed);
     let strength = strength();
     if strength <= 0.0 || GIVEN_UP.get().is_some() {
         return None;
@@ -557,7 +560,26 @@ pub(crate) fn prepare_dlss_target(
         .map(|src| (src, strength, mode))
 }
 
-/// Runs RCAS or CAS sharpening reading directly from `src` (which DLSS just
+/// The live host, shared pass and `(mode, hdr)` pipeline, or `None` once the
+/// pass has given up or while a live setting change is rebuilding it.
+fn prepared(
+    mode: Mode,
+    hdr: bool,
+) -> Option<(
+    &'static crate::host::Host,
+    &'static Pass,
+    &'static ID3D12PipelineState,
+)> {
+    if GIVEN_UP.get().is_some() {
+        return None;
+    }
+    let host = crate::host::host()?;
+    let pass = pass(&host.device)?;
+    let pipeline = pass.pipeline(&host.device, mode, hdr)?;
+    Some((host, pass, pipeline))
+}
+
+/// Runs RCAS or CAS sharpening reading directly from `src` (which FSR or DLSS just
 /// wrote in `LAYOUT_UNORDERED_ACCESS`) and writing into the title's `output`
 /// (already in `LAYOUT_UNORDERED_ACCESS`), with zero full-frame copy.
 pub(crate) fn record_from(
@@ -568,22 +590,16 @@ pub(crate) fn record_from(
     hdr: bool,
     strength: f32,
     mode: Mode,
-) {
-    if GIVEN_UP.get().is_some() {
-        return;
-    }
+) -> bool {
     // SAFETY: the host texture of the title's output, alive through this call.
     let Some(output) = (unsafe { ID3D12Resource::from_raw_borrowed(&output) }) else {
-        return;
+        return false;
     };
-    let Some(host) = crate::host::host() else {
-        return;
-    };
-    let Some(pass) = pass(&host.device) else {
-        return;
-    };
-    let Some(pipeline) = pass.pipeline(&host.device, mode, hdr) else {
-        return;
+    let Some((host, pass, pipeline)) = prepared(mode, hdr) else {
+        // The upscaler already wrote `src`, not `output`. Preserve a valid
+        // unsharpened frame if a live setting change tore down our pipeline.
+        copy_unsharpened(list, state, src, output);
+        return false;
     };
     // SAFETY: a live resource.
     let desc = unsafe { output.GetDesc() };
@@ -623,14 +639,14 @@ pub(crate) fn record_from(
     let [src_to_srv, src_to_uav] =
         crate::barriers::around(src, FIRST, LAYOUT_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE);
     let zone_name = match mode {
-        Mode::Rcas => "layer: AMD RCAS sharpening of DLSS's picture",
-        Mode::Cas => "layer: AMD CAS sharpening of DLSS's picture",
+        Mode::Rcas => "layer: AMD RCAS sharpening of the upscaled picture",
+        Mode::Cas => "layer: AMD CAS sharpening of the upscaled picture",
     };
     crate::cardzones::own(list, zone_name);
     #[cfg(feature = "diagnostics")]
     list.note_op(|| {
         format!(
-            "{} sharpening (ours): zero-copy sharpen from DLSS scratch into output",
+            "{} sharpening (ours): zero-copy sharpen from the upscaler scratch into output",
             mode.label()
         )
     });
@@ -643,7 +659,7 @@ pub(crate) fn record_from(
         crate::shows::wrote(
             cpu(0),
             Some(src),
-            "as sharpener's view of DLSS's direct scratch output",
+            "as sharpener's view of the upscaler's direct scratch output",
         );
         host.device.CreateUnorderedAccessView(
             output,
@@ -673,18 +689,85 @@ pub(crate) fn record_from(
     list.keep(src);
     state.after_foreign(list);
     PASSES.fetch_add(1, Relaxed);
+    LAST_UPSCALED.store(crate::frame::current().max(1), Relaxed);
+    HDR.store(hdr, Relaxed);
+    true
+}
+
+/// Last-resort image preservation when preparation succeeded but recording the
+/// compute pass did not. Both textures are in UAV layout at this point.
+fn copy_unsharpened(
+    list: &HostList,
+    state: &mut crate::draw::State,
+    src: &ID3D12Resource,
+    output: &ID3D12Resource,
+) {
+    let [src_to_copy, src_to_uav] =
+        crate::barriers::around(src, FIRST, LAYOUT_UNORDERED_ACCESS, ACCESS_COPY_SOURCE);
+    let [out_to_copy, out_to_uav] =
+        crate::barriers::around(output, FIRST, LAYOUT_UNORDERED_ACCESS, ACCESS_COPY_DEST);
+    // SAFETY: live textures with identical output descriptions, explicitly
+    // transitioned for the copy and restored to UAV layout afterwards.
+    unsafe {
+        crate::barriers::record_textures(&list.list, &[src_to_copy, out_to_copy]);
+        list.list.CopyResource(output, src);
+        crate::barriers::record_textures(&list.list, &[src_to_uav, out_to_uav]);
+    }
+    state.after_foreign(list);
+}
+
+pub(crate) fn note_fsr_cas_fallback() {
+    if FSR_CAS_FALLBACK.swap(1, Relaxed) != 1 {
+        tracing::warn!(
+            "FSR: AMD CAS scratch/compute path is unavailable; using FSR's internal RCAS sharpening instead"
+        );
+    }
+}
+
+pub(crate) fn note_fsr_cas_copy_fallback() {
+    if FSR_CAS_FALLBACK.swap(2, Relaxed) != 2 {
+        tracing::warn!(
+            "FSR: AMD CAS could not be recorded after upscaling; presenting the unsharpened FSR scratch copy"
+        );
+    }
+}
+
+pub(crate) fn note_fsr_cas_recorded(hdr: bool) {
+    FSR_CAS_FALLBACK.store(0, Relaxed);
+    LAST_FSR_CAS.store(crate::frame::current().max(1), Relaxed);
+    HDR.store(hdr, Relaxed);
 }
 
 /// For the settings menu: which sharpener runs, or why none.
 pub fn status() -> String {
     if strength() <= 0.0 {
-        return format!("Off (DLSS filter: {}).", mode().label());
+        return format!("Off (upscaler filter: {}).", mode().label());
+    }
+    let upscaler = crate::dlss::upscaler();
+    if upscaler == crate::dlss::FSR && mode() == Mode::Cas {
+        match FSR_CAS_FALLBACK.load(Relaxed) {
+            1 => return "AMD CAS unavailable; FSR's internal RCAS fallback is active.".to_owned(),
+            2 => return "AMD CAS unavailable; unsharpened FSR fallback copy is active.".to_owned(),
+            _ => {}
+        }
+        if GIVEN_UP.get().is_some() {
+            return "AMD CAS unavailable; FSR's internal RCAS fallback is active.".to_owned();
+        }
+        if LAST_FSR_CAS.load(Relaxed) != 0 {
+            let space = if HDR.load(Relaxed) {
+                "linear HDR"
+            } else {
+                "SDR"
+            };
+            return format!("AMD CAS on FSR's picture ({space}).");
+        }
+        return "AMD CAS requested for FSR; waiting for a recorded pass.".to_owned();
     }
     if let Some(why) = GIVEN_UP.get() {
         return format!("{} failed: {why}.", mode().label());
     }
-    match crate::dlss::upscaler() {
-        crate::dlss::DLSS if LAST_DLSS.load(Relaxed) != 0 => {
+    match upscaler {
+        crate::dlss::DLSS if LAST_UPSCALED.load(Relaxed) != 0 => {
             let space = if HDR.load(Relaxed) {
                 "linear HDR"
             } else {
@@ -698,14 +781,14 @@ pub fn status() -> String {
     }
 }
 
-/// The report's line (diagnostics builds), once DLSS has evaluated.
+/// The report's line (diagnostics builds), once an upscaled frame was sharpened.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
-    if LAST_DLSS.load(Relaxed) == 0 {
+    if LAST_UPSCALED.load(Relaxed) == 0 {
         return;
     }
     tracing::debug!(
-        "  sharpening ({} on DLSS's picture) per frame: {:.2} passes; strength {:.2}; since the start {} scratch targets \
+        "  sharpening ({} on the upscaled picture) per frame: {:.2} passes; strength {:.2}; since the start {} scratch targets \
          made{}",
         mode().label(),
         PASSES.swap(0, Relaxed) as f64 / frames,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from '../src/i18n.ts'
-import { runtimePlan, vendor } from '../src/runtimePlan.ts'
+import { radeonRuntimePlan, runtimePlan, vendor } from '../src/runtimePlan.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -46,6 +46,25 @@ test('Mods safely renders every language and keeps file actions tied to their or
   await setLanguage('en')
 })
 
+test('folder badges agree Mod, Plugin and Script with a single item', async () => {
+  globalThis.document = { documentElement: {} }
+  await setLanguage('en')
+  const list = fixture()
+  const html = renderMods(list, 'other', false, false)
+  // One native mod in each of the two folders, one VISE plugin and one script.
+  assert.equal((html.match(/>1 Mod</g) ?? []).length, 2)
+  assert.match(html, />1 Plugin</)
+  assert.match(html, />1 Script</)
+  assert.doesNotMatch(html, /1 Mods|1 Plugins|1 Scripts/)
+  const two = {
+    ...list,
+    mods: [...list.mods, { name: 'b.asi', enabled: false, path: 'mods/b.asi', folder: 'mods' }],
+  }
+  const plural = renderMods(two, 'other', false, false)
+  assert.match(plural, />2 Mods</)
+  assert.match(plural, />1 Mod</)
+})
+
 test('busy state prevents changes but leaves browsing and refresh available', () => {
   const list = fixture()
   const html = renderMods(list, 'other', false, true)
@@ -77,4 +96,16 @@ test('an installed package with a mismatched hash still needs repair', () => {
   const plan = runtimePlan(altered, { vendorId: 0x1002 }, settings)
   assert.deepEqual(plan.pending.map(p => p.id), ['fsr'])
   assert.equal(plan.verified, 2)
+})
+
+test('the Radeon launcher runtime plan exposes only universal packages', () => {
+  const selected = { ...settings, upscaler: 'dlss', generator: 'dlss', generation: '3x', rr: 'on', int8: true, unlocker: true }
+  const altered = packages.map(pkg => ({ ...pkg, status: pkg.id === 'fsr' ? 'Installed' : pkg.status }))
+  const plan = radeonRuntimePlan(altered, selected)
+  assert.deepEqual(plan.recommended.map(pkg => pkg.id), ['agility', 'sdl', 'fsr'])
+  assert.deepEqual(plan.pending.map(pkg => pkg.id), ['fsr'])
+  assert.deepEqual(plan.optional.map(pkg => pkg.id), ['xess'])
+  assert.equal(plan.verified, 2)
+  assert.deepEqual(radeonRuntimePlan(packages, { ...settings, upscaler: 'xess' }).recommended.map(pkg => pkg.id),
+    ['agility', 'sdl', 'xess'])
 })
