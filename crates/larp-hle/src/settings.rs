@@ -1170,7 +1170,7 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
-    let mut live_frame_rate: Option<Option<u32>> = None;
+    let mut live_frame_rate: Option<(Option<f64>, Option<f64>)> = None;
     let mut recalc_draw_scale = false;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {

@@ -434,7 +434,7 @@ impl TickLock {
 }
 
 /// The counts for one run of the look on `block`.
-fn take_delta(block: usize, engine_ms: u32, scale: [f32; 2]) -> (i32, i32) {
+fn take_delta(block: usize, engine_ms: u32, _scale: [f32; 2]) -> (i32, i32) {
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     if !CAPTURED.load(Ordering::Relaxed)

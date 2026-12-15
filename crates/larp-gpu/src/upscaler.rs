@@ -11,7 +11,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-#[cfg(test)]
+#[cfg(feature = "diagnostics")]
 use std::sync::Mutex;
 use std::sync::OnceLock;
 

@@ -483,7 +483,6 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
     keys.retain(|key| key.virtual_key != 0x76);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
     mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
-    let holding = larp_gpu::pipeline::holding_input();
     if taken {
         (PadState::default(), Vec::new())
     } else {
