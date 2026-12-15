@@ -214,8 +214,8 @@ select:disabled {
   padding-block: 2px;
   padding-inline: 6px 7px;
   border-radius: 4px;
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: #FF3B4E;
+  color: #ffffff;
   font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.1em;

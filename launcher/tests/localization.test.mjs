@@ -576,6 +576,7 @@ test('Radeon long-form copy is really translated and superseded keys are purged'
   }
   assert.ok(longCopy.size >= 25, `expected the Radeon copy set, got ${longCopy.size}`)
   const superseded = [
+    'GitHub RAZKA / Report a bug',
     'Estimate on a 60 FPS real-frame baseline',
     'XeSS compatibility mode is active. Choose an FSR target above or use Restore FSR Auto in the Radeon Control Center to return to FidelityFX.',
     'Game Default (TAAU) is active. Choose an FSR target above to enable FidelityFX upscaling.',
@@ -587,6 +588,13 @@ test('Radeon long-form copy is really translated and superseded keys are purged'
     }
     for (const key of superseded) assert.ok(!Object.hasOwn(catalog, key), code + ' stale: ' + key)
     assert.ok(catalog.Mod && catalog.Plugin && catalog.Script, code + ' singular nouns')
+    assert.ok(catalog['Report a bug'] && catalog['Report a bug'] !== 'Report a bug', code + ' Report a bug')
+    // Duplicate keys silently let a later English placeholder shadow a real
+    // translation in Node (and fail TS1117): reject them in the raw catalog.
+    const raw = read('../src/locales/' + code + '.ts')
+    const keys = [...raw.matchAll(/^  ("(?:[^"\\]|\\.)*"):/gm)].map(m => JSON.parse(m[1]))
+    assert.ok(keys.length > 1000, code + ' catalog scan must not be vacuous')
+    assert.equal(new Set(keys).size, keys.length, code + ' duplicate catalog keys')
   }
 })
 

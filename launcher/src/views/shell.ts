@@ -54,7 +54,7 @@ export function renderShell(tab: Tab): string {
           <div class="rail-footer">
             <div class="rail-section-label">${tx('Project & support')}</div>
             <div class="rail-links">
-              <button type="button" class="rail-link github" data-action="open-link" data-link="github" data-url="${RAZKA_LINKS.github}" title="${tx('GitHub RAZKA / Report a bug')}">
+              <button type="button" class="rail-link github" data-action="open-link" data-link="github" data-url="${RAZKA_LINKS.github}" title="${tx('Open RAZKA on GitHub and report a bug')}">
                 <span class="rail-link-icon">${githubIcon}</span>
                 <span class="rail-link-text"><strong>${tx('GitHub RAZKA')}</strong><small>${tx('Report a bug')}</small></span>
                 <span class="rail-link-arrow">↗</span>

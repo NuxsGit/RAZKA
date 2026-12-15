@@ -1,25 +1,24 @@
 <div align="center">
 
-# ⚡ RAZKA — VODKA AMD
+# ⚡ RAZKA — AMD Radeon
 
 **Experimental AMD Radeon (RDNA 2 / RDNA 3 / RDNA 4) Fork of [VODKA](https://github.com/skuza-oss/vodka)**
 
-[![Status](https://img.shields.io/badge/Status-Pre--v1.0%20WIP-orange?style=for-the-badge)](#development-roadmap)
+[![Status](https://img.shields.io/badge/Status-v0.26.x%20Active-ED1C24?style=for-the-badge)](#development-roadmap)
 [![Target](https://img.shields.io/badge/Target-RX%209060%20XT%20%7C%2090%20FPS%20Native-ED1C24?style=for-the-badge&logo=amd&logoColor=white)](#performance)
 [![Direct3D 12](https://img.shields.io/badge/Direct3D%2012-Agility%20SDK%201.620.2-0078D4?style=for-the-badge)](#requirements)
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue?style=for-the-badge)](LICENSE)
 
-[Upstream VODKA](https://github.com/skuza-oss/vodka) · [Upstream Mirror](https://git.gtahub.st/skuza/vodka) · [VODKA Community (Fluxer)](https://fluxer.gg/KWtkSeP9) · [Support skuza (Ko-fi)](https://ko-fi.com/skuza)
+[RAZKA GitHub](https://github.com/NuxsGit/RAZKA) · [Releases](https://github.com/NuxsGit/RAZKA/releases) · [Support NuxsDev (Ko-fi)](https://ko-fi.com/benuuk47) · [Upstream VODKA](https://github.com/skuza-oss/vodka)
 
 </div>
 
 ---
 
 > [!WARNING]
-> **Early Development (Pre-v1.0 — Work in Progress)**
-> There is **no v1.0 release yet**. RAZKA currently inherits upstream VODKA (`v0.7.0` base). The AMD-specific architectural changes listed in the roadmap below are under active development with one clear goal: achieving **90 FPS native at 1080p (Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
+> **Active development — current release: `v0.26.2+`.** RAZKA publishes tagged releases; see [Releases](https://github.com/NuxsGit/RAZKA/releases). AMD-specific work continues toward **90 FPS native at 1080p (Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
 
-**RAZKA** builds on **VODKA** (by **skuza**, a standalone Windows x64 fork of `larp`), an Xbox Series compatibility layer that runs a title from a copy you supply.
+**RAZKA** (by **NuxsDev**) is an AMD Radeon-focused fork of **VODKA** (originally created by **skuza**, a standalone Windows x64 fork of `larp`), an Xbox Series compatibility layer that runs a title from a copy you supply.
 
 > [!IMPORTANT]
 > **This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
@@ -36,7 +35,7 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 - [ ] **Unlocked Hybrid Console Profile (`lockhart_unlocked`):** Combine Xbox Series S draw-call budgets with an uncapped frame rate and Series X texture/draw-distance quality to prevent CPU/driver draw-call bottlenecks.
 - [ ] **Hybrid Quarter-Res DXR (`rt_mode = hybrid_quarter`):** Replace heavy local RT shadow passes on RDNA hardware with lightweight screen-space fallbacks and 1/4-resolution compute-denoised global illumination.
 - [ ] **16 GB VRAM Texture Pool Scaling:** Raise `texheap` and mip retention ceilings up to **14.5 GB** on 16 GB cards (such as the RX 9060 XT) to prevent high-speed traversal streaming stutters.
-- [ ] **AMD FidelityFX™ First (FSR 4 / FSR 3.1):** Direct routing for FSR upscaling without redundant sharpening passes, keeping Frame Generation strictly optional.
+- [x] **AMD FidelityFX™ First (FSR 4 / FSR 3.1):** Selectable FSR upscaling with runtime negotiation, plus optional frame generation.
 
 ---
 
@@ -54,7 +53,7 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 ## 🚀 Quick Start
 
 > [!NOTE]
-> Tagged RAZKA builds are published on the [Releases](../../releases) page (`RAZKA-vX.Y.Z-Setup.exe` installer and `razka-vX.Y.Z-win64.zip` portable archive). To try unreleased work, build directly from source (see [Build from source](#build-from-source)).
+> Tagged RAZKA builds (`v0.26.2+`) are published on the [Releases](https://github.com/NuxsGit/RAZKA/releases) page (`RAZKA-vX.Y.Z-Setup.exe` installer and `razka-vX.Y.Z-win64.zip` portable archive). To try unreleased work, build directly from source (see [Build from source](#build-from-source)).
 
 - **Per-user installation:** Download `RAZKA-vX.Y.Z-Setup.exe` and `SHA256SUMS.txt` from the same release. Verify the hash with `Get-FileHash -Algorithm SHA256 .\RAZKA-vX.Y.Z-Setup.exe` before running it. Upgrading an existing **VODKA** install reuses its folder, settings, saves, runtimes and caches, and migrates shortcuts to `razka-launcher.exe`.
 - **Portable installation:** Download `razka-vX.Y.Z-win64.zip` and `SHA256SUMS.txt`, verify the SHA-256 hash, and extract the archive into a writable folder **outside** your game directory, then run `razka-launcher.exe`. The archive also carries a byte-identical `vodka-launcher.exe` so older installs can self-update; the `vodka-win64.zip` release asset is the same ZIP under its pre-rebrand name.
@@ -89,10 +88,10 @@ Download the Direct3D 12 runtime, AMD FidelityFX (FSR), and SDL3 with pinned SHA
 $env:LARP_FSR_PATH = Join-Path $PWD.Path 'fsr'
 $env:LARP_RESOLUTION = '1920x1080'
 $env:LARP_FRAME_RATE = '90'
-.\vodka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+.\razka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
 ```
 
-Run `.\vodka.exe config` to inspect active data and cache paths (defaults to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`, or local `data`/`cache` folders in portable mode; override with `LARP_DATA_DIR` and `LARP_CACHE_DIR`).
+Run `.\razka.exe config` to inspect active data and cache paths (defaults to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`, or local `data`/`cache` folders in portable mode; override with `LARP_DATA_DIR` and `LARP_CACHE_DIR`). The renamed `razka.exe` is the primary executable; `vodka.exe` remains supported as a compatibility alias when present.
 
 ---
 
@@ -109,10 +108,10 @@ frame_generation = off
 
 | Setting | Options & Behavior |
 | :--- | :--- |
-| **`upscaler`** | `fsr` (recommended on AMD), `off` (Game Default TAAU — renders `1280×720` internally at `1920×1080`), `dlss` (NVIDIA RTX) |
+| **`upscaler`** | Explicitly choose `fsr` (AMD; runtime uses FSR 4 on supported RDNA 4 hardware or FSR 3.1 otherwise), `off` (Game Default TAAU — renders `1280×720` internally at `1920×1080`), or `dlss` (NVIDIA RTX). FSR 4 uses the RDNA 4 WMMA / FP8 acceleration path; RDNA 3 uses the high-performance FP16 / DP4a profile with FSR 3.1. |
 | **`upscaler_mode`** | `native` (`1920×1080`), `ultra quality`, `quality` (`1280×720`), `balanced`, `performance` (`960×544`), `ultra performance` *(rounded to 16-pixel tiles)* |
 | **`frame_generator`** | `off` (lowest latency for native 90 FPS target), `fsr` (AMD FSR FG), `xess` (Intel XeSS FG — works on AMD & NVIDIA), `dlss` (RTX via [Universal MFG-Unlocker v1.7.3](https://github.com/dashdogy/MFG-Unlocker)) |
-| **`frame_generation`** | `off` or `2x` (`2x–4x` on supported RTX GPUs) |
+| **`frame_generation`** | `off`, or a multiplier from `2x` through `8x` (backend and GPU support determine the available ceiling). |
 
 Press **F9** in-game to inspect live render and output resolutions. Resize the overlay from `75%` to `200%` under **Graphics** / **F10 → Picture** or via `LARP_PANEL_SCALE=125%`.
 
@@ -194,7 +193,7 @@ Upstream VODKA Sprints 1–8 cut D3D12 command-list submissions from **152.5 to 
 Pre-translate shaders into `LARP_CACHE_DIR\shaders` before launching (also available under **Settings → Advanced → Shader preparation** with **Full**, **Balanced**, and **Fast** modes):
 
 ```powershell
-.\vodka.exe prepare-shaders 'F:\Games\Xbox Series Title' --pipelines
+.\razka.exe prepare-shaders 'F:\Games\Xbox Series Title' --pipelines
 ```
 
 ---
