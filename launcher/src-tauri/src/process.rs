@@ -184,6 +184,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_REFLEX",
     "LARP_FRAME_WARP",
     "LARP_HOST_NVIDIA",
+    "LARP_HOST_FLOAT",
     "LARP_AFTERMATH",
     "LARP_LOG",
     "LARP_GAME_DIR",

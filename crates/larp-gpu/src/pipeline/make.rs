@@ -489,7 +489,7 @@ impl Pending {
                 };
                 // Only graphics and mesh pipelines can ever use a manifest entry.
                 if !is_compute && (made.is_some() || passed) {
-                    super::manifest::note(&self.key, name, super::samplers::take_run_own());
+                    super::manifest::note(&self.key, name);
                 } else if !checked {
                     super::manifest::forget(&self.key);
                 }
@@ -501,7 +501,7 @@ impl Pending {
                 let made = host();
                 if made.is_some() {
                     let name = super::blobs::take_last_name();
-                    super::manifest::note(&self.key, name, super::samplers::take_run_own());
+                    super::manifest::note(&self.key, name);
                 }
                 made
             },
@@ -730,7 +730,6 @@ fn passed_over_counted(skip: bool, released: bool) -> (bool, bool) {
 /// before [`Pending::make`] describes a pipeline.
 fn forget_described() {
     let _ = super::blobs::take_last_name();
-    let _ = super::samplers::take_run_own();
 }
 
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its

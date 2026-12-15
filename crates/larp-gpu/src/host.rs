@@ -287,7 +287,6 @@ pub(crate) struct Host {
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
     adapter: Option<IDXGIAdapter3>,
-    /// Use the unoptimized tiled-shadow shader on affected Blackwell drivers.
 }
 
 // SAFETY: D3D12 devices, queues, fences and descriptor heaps are
@@ -849,7 +848,6 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
-    crate::drivercache::start();
     crate::shadow::let_go_idle();
     crate::heaps::trim_idle_card_spare();
     let finished = finished();
@@ -2413,7 +2411,6 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         }
         tracing::info!("host device: D3D12 device made");
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
-        crate::pipeline::samplers::prime(&device);
         Ok(Host {
             device,
             queues: [queue, compute],

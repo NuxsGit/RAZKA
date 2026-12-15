@@ -188,7 +188,7 @@ pub fn generated_each() -> u32 {
 
 /// The generator that generates now.
 pub fn running() -> Option<Generator> {
-    Generator::BOTH
+    [Generator::Fsr]
         .into_iter()
         .find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
 }

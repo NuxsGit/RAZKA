@@ -25,9 +25,18 @@ function Invoke-Check([string]$Program, [string[]]$Arguments) {
     # Clear the previous status so a process that fails to start cannot pass.
     $ErrorActionPreference = 'Continue'
     $global:LASTEXITCODE = $null
-    & $Program @Arguments
+    $checkOutput = @()
+    & $Program @Arguments 2>&1 | Tee-Object -Variable checkOutput | ForEach-Object { Write-Host $_.ToString() }
     if ($null -eq $global:LASTEXITCODE) { throw "Could not run $Program." }
     if ($global:LASTEXITCODE -ne 0) {
+        # The run summary stays readable on GitHub even when downloading the
+        # raw Actions log is unavailable. Keep the complete log on stdout too.
+        if ($env:GITHUB_STEP_SUMMARY) {
+            $tail = (@($checkOutput | Select-Object -Last 180 | ForEach-Object { $_.ToString() }) -join "`n")
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value @(
+                "## Check failed: $Scope", '', '```text', $tail, '```', ''
+            )
+        }
         throw "$Program $($Arguments -join ' ') failed with exit code $global:LASTEXITCODE."
     }
 }

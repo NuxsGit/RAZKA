@@ -44,7 +44,7 @@ test('migration defaults and Radeon detection match the opt-in contract', () => 
   assert.equal(isRadeon({ vendorId: 0x10de, gpu: 'AMD Radeon in a spoofed string' }), false)
   assert.equal(isRadeon({ vendorId: null, gpu: 'AMD Radeon' }), false)
   const source = readFileSync(new URL('../src/legacyMigration.ts', import.meta.url), 'utf8')
-  assert.match(source, /badge: 'AMD auto-adaptation'/)
+  assert.match(source, /badge: 'AMD-only cleanup'/)
   assert.match(source, /badge: 'Recommended'/)
   assert.match(source, /document\.body\.append\(dialog\)/)
   assert.match(source, /state\.busy \|\| state\.reloading/)
