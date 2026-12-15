@@ -1,0 +1,75 @@
+name: arena-diag (temporary)
+
+# TEMPORARY diagnostic workflow: surfaces Windows check.ps1 failures as
+# check-run annotations readable through the GitHub API. Removed before merge.
+
+on:
+  push:
+    branches: [arena/323a591e-razka]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arena-diag-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-tail:
+    name: diag-check-tail
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            ./ -> target
+            ./launcher/src-tauri -> target/launcher
+          shared-key: windows-x86-64-v3
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: DXC
+        run: |
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $dxc = Get-ChildItem -LiteralPath $kits -Directory |
+            Where-Object Name -Match '^\d+\.\d+(\.\d+){0,2}$' |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "DXC=$dxc`n", [Text.UTF8Encoding]::new($false))
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.29.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run check.ps1 and surface the real failure
+        run: |
+          function Emit-Err([string]$Title, [string]$Text) {
+            $chunk = 7000
+            if ([string]::IsNullOrEmpty($Text)) { $Text = '(none)' }
+            for ($i = 0; $i -lt $Text.Length -and $i -lt 35000; $i += $chunk) {
+              $len = [Math]::Min($chunk, $Text.Length - $i)
+              $esc = $Text.Substring($i, $len) -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+              Write-Host "::error title=${Title}_$i::$esc"
+            }
+          }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check.ps1 *> diag-check.log
+          $code = $LASTEXITCODE
+          Write-Host "check.ps1 exit code: $code"
+          if ($code -ne 0) {
+            $hits = Select-String -Path diag-check.log -CaseSensitive -Pattern 'test result: FAILED|panicked at|^error|FAILED$|^failures:|assertion `|Exception:|failed with exit code' -Context 1,22
+            Emit-Err 'FAILS' ($hits | Out-String)
+            $tail = ([IO.File]::ReadAllLines((Resolve-Path 'diag-check.log')) | Select-Object -Last 90) -join "`n"
+            Emit-Err 'TAIL' $tail
+          } else {
+            Write-Host '::notice title=CHECK::ok'
+          }
+          exit 0
