@@ -27,7 +27,7 @@ Unicode True
 
 !define APP_NAME "RAZKA"
 !define LEGACY_APP_NAME "VODKA"
-!define PUBLISHER "skuza-oss"
+!define PUBLISHER "NuxsDev"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define APP_KEY "Software\${APP_NAME}"
 !define LEGACY_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${LEGACY_APP_NAME}"
@@ -64,6 +64,16 @@ ShowUnInstDetails show
 !insertmacro MUI_UNPAGE_FINISH
 
 !insertmacro MUI_LANGUAGE "English"
+
+; File Properties -> Details. This is publisher metadata, not an Authenticode
+; signature: signing still requires a NuxsDev code-signing certificate applied
+; to every shipped executable.
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
+VIAddVersionKey "ProductName" "${APP_NAME}"
+VIAddVersionKey "FileDescription" "${APP_NAME} Setup"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) ${PUBLISHER}"
 
 Function .onInit
   ; VODKA -> RAZKA upgrade: keep the previous install directory unless RAZKA

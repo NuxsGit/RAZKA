@@ -343,7 +343,7 @@ jobs:
             "gh attestation verify $($env:SETUP_NAME) --repo $repo"
             "gh attestation verify $($env:ZIP_NAME) --repo $repo"
             '```'
-            "Binaries are **not** Authenticode-signed (Windows SmartScreen may warn): always check the SHA-256 and [attestations]($server/$repo/attestations)."
+            "Publisher metadata is **NuxsDev**, but binaries are **not** Authenticode-signed (Windows SmartScreen may show an unknown publisher): always check the SHA-256 and [attestations]($server/$repo/attestations)."
             ''
             '### Source code & license (GPL-3.0-or-later)'
             "RAZKA is free software under **GPL-3.0-or-later**, derived from [skuza-oss/vodka](https://github.com/skuza-oss/vodka) and upstream ``larp``; ``LICENSE`` ships in every package. Per **GPLv3 section 6**, the exact corresponding source for these binaries (tag ``$tag``, commit ``$($env:SHA)``):"
