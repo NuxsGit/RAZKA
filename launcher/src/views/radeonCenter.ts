@@ -149,7 +149,7 @@ export function renderRadeonCenter(model: RadeonCenterModel): string {
       </section>
 
       <section class="bento-card radeon-fallback-card">
-        <div><span class="card-kicker">${tx('AMD-only runtime')}</span><h3>${tx('FidelityFX recovery')}</h3><p>${tx('If a provider fails to load, restore FSR Auto and verify the three signed AMD FidelityFX DLLs on the Runtimes page. No NVIDIA or Intel runtime is loaded.')}</p></div>
+        <div><span class="card-kicker">${tx('AMD-only runtime')}</span><h3>${tx('FidelityFX recovery')}</h3><p>${tx('If AMD FidelityFX fails to load, restore FSR Auto and verify the three signed DLLs on the Runtimes page.')}</p></div>
         <div class="fallback-actions"><button type="button" class="btn sm" data-action="restore-fsr">${tx('Restore FSR Auto')}</button></div>
       </section>
       </div>

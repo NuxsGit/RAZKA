@@ -509,6 +509,8 @@ test('catalogs cover launcher controls, messages and runtime descriptions', asyn
     assert.deepEqual(required.filter(key => !Object.hasOwn(catalog, key) || !catalog[key].trim()), [], code)
     for (const [source, text] of Object.entries(catalog)) {
       assert.deepEqual(tokens(text), tokens(source), code + ' ' + source)
+      assert.ok(!/\b(?:DLSS|XeSS|XeFG|XeLL|Streamline|Reflex|MFG-Unlocker|nvngx|NVIDIA|GeForce|RTX)\b/i.test(source + ' ' + text),
+        code + ' retired vendor copy: ' + source)
     }
     await setLanguage(code, null)
     assert.equal(t('Play'), catalog.Play)

@@ -1151,9 +1151,10 @@ pub(crate) fn present(
         p.step = now.duration_since(last);
         // Half the last step and half the one before: one long frame does
         // not double the next frame's steps.
-        let step = p
-            .step
-            .clamp(Duration::from_millis(4), Duration::from_millis(100));
+        let step = p.step.clamp(
+            crate::frame::minimum_interval(each),
+            Duration::from_millis(100),
+        );
         p.interval = (p.interval + step) / 2;
     }
     let inputs = held(&SUBMITTED).take();

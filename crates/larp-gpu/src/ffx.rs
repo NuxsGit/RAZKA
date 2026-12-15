@@ -310,6 +310,10 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
     let (Some(api), Some(host)) = (api(), crate::host::host()) else {
         return Vec::new();
     };
+    // Discovery enters the provider twice; device loss can occur between them.
+    if device_removed() {
+        return Vec::new();
+    }
     let mut count = 0u64;
     let mut q = GetVersions {
         header: Header::new(QUERY_GET_VERSIONS),
@@ -320,7 +324,10 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
         names: std::ptr::null_mut(),
     };
     // SAFETY: the runtime's query with no context; it writes the count.
-    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK || count == 0 {
+    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK
+        || count == 0
+        || device_removed()
+    {
         return Vec::new();
     }
     let mut ids = vec![0u64; count as usize];

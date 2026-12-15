@@ -113,3 +113,15 @@ test('legacy provider selections are presented as AMD FSR targets', () => {
   assert.match(html, /FSR 4 · target/)
   assert.doesNotMatch(html, /XeSS · target|DLSS · target/)
 })
+
+test('Radeon Center exposes 240 FPS as the highest selectable frame-rate cap', () => {
+  const model = radeonModel()
+  model.values.frame_rate = '240'
+  const html = renderRadeonCenter(model)
+  const select = html.match(/<select[^>]*data-setting="frame_rate"[^>]*>([\s\S]*?)<\/select>/)
+  assert.ok(select, 'frame-rate selector')
+  const rates = [...select[1].matchAll(/<option value="(\d+)"/g)].map(match => Number(match[1]))
+  assert.deepEqual(rates, [30, 60, 75, 90, 120, 144, 165, 240])
+  assert.equal(Math.max(...rates), 240)
+  assert.match(select[1], /<option value="240" selected>240 FPS<\/option>/)
+})

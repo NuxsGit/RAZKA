@@ -216,6 +216,21 @@ fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
     (v.is_finite() && (min..=max).contains(&v)).then_some(v)
 }
 
+fn field_env(s: &Setting, text: &str) -> Option<f64> {
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|r| (1..=1000).contains(r))
+        .map(|r| {
+            if s.key == "frame_rate" {
+                r.min(larp_gpu::dxgi::MAX_FPS)
+            } else {
+                r
+            }
+        })
+        .map(f64::from)
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
@@ -226,12 +241,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .parse::<f64>()
             .ok()
             .filter(|v| (0.33..=1.0).contains(v)),
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+        Target::Field { .. } => field_env(s, &text),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
         // (`larp_gpu::upscaler::wanted`).
@@ -520,6 +530,9 @@ pub fn load(path: PathBuf) {
     for o in &mut opts {
         o.running = o.wanted;
         ours(o.def.target, o.written());
+        if o.def.key == "frame_rate" {
+            larp_gpu::frame::configure_fps(o.written().map(|v| v.round() as u32));
+        }
     }
     let set: Vec<String> = opts
         .iter()
@@ -1164,6 +1177,9 @@ pub unsafe fn asking(manager: usize) {
             continue;
         };
         o.running = pick;
+        if o.def.key == "frame_rate" {
+            live_frame_rate = Some((o.written(), o.title));
+        }
         if o.def.target == Target::DrawScale {
             recalc_draw_scale = true;
             given.push(format!(
@@ -1176,14 +1192,9 @@ pub unsafe fn asking(manager: usize) {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             given.push(format!("{}={}", o.def.key, o.number(v)));
-            if o.def.key == "frame_rate" {
-                live_frame_rate = Some(Some(v.round() as u32));
-            }
             if is_draw_scale_controlled(o.def.key) && pick.is_none() {
                 recalc_draw_scale = true;
             }
-        } else if o.def.key == "frame_rate" {
-            live_frame_rate = Some(None);
         }
     }
     if recalc_draw_scale {
@@ -1193,11 +1204,15 @@ pub unsafe fn asking(manager: usize) {
     }
     QUEUED.store(false, Ordering::Release);
     drop(guard);
+    if let Some((configured, title)) = live_frame_rate {
+        if let Some(fps) = configured {
+            larp_gpu::frame::apply_live_fps(Some(fps.round() as u32));
+        } else {
+            larp_gpu::frame::restore_title_fps(title.map(|v| v.round() as u32));
+        }
+    }
     if given.is_empty() {
         return;
-    }
-    if let Some(fps) = live_frame_rate {
-        larp_gpu::frame::apply_live_fps(fps);
     }
     // SAFETY: the manager's vtable and its set slot (the table); the set
     // reads the copy (frame_settings_copy into its pending block) and does
@@ -1232,6 +1247,19 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_rate_environment_accepts_240_and_caps_legacy_higher_values() {
+        let def = SETTINGS.iter().find(|d| d.key == "frame_rate").unwrap();
+        for (raw, expected) in [("1", 1.0), ("120", 120.0), ("240", 240.0), ("241", 240.0), ("1000", 240.0)] {
+            assert_eq!(field_env(def, raw), Some(expected));
+        }
+        for invalid in ["0", "1001", "-1", "off", "bad"] {
+            assert_eq!(field_env(def, invalid), None);
+        }
+        assert_eq!(parse(def, "240"), Some(Some(10)));
+        assert_eq!(parse(def, "241"), None);
+    }
 
     #[test]
     fn frame_generation_is_off_or_2x_and_legacy_values_cap_safely() {

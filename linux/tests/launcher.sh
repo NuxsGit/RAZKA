@@ -39,7 +39,7 @@ set -eu
 printf '%s\0' "$@" > "$RECORD"
 printf '%s\n' "$PWD" "$WINEDLLOVERRIDES" "$LARP_DATA_DIR" "$LARP_CACHE_DIR" \
     "$LARP_SHADER_REPLACE" "${PRESSURE_VESSEL_FILESYSTEMS_RW:-}" "${PROTONPATH:-}" > "$RECORD.env"
-printf '%s\n' "${LARP_FSR_PATH:-}" "${LARP_DLSS_PATH:-}" "${LARP_MNK_BINDINGS:-}" > "$RECORD.paths"
+printf '%s\n' "${LARP_FSR_PATH:-}" "${LARP_SDL_PATH:-}" "${LARP_MNK_BINDINGS:-}" > "$RECORD.paths"
 exit "${STATUS:-0}"
 STUB
 cp "$scratch/bin/umu-run" "$scratch/bin/wine"
@@ -121,7 +121,9 @@ mapfile -d '' -t args < "$RECORD"
 LARP_FSR_PATH='/run/media/deck/External Drive/fsr' LARP_DLSS_PATH='C:\native\dlss' \
     LARP_MNK_BINDINGS="$scratch/my keys.ini" bash "$run" --config
 grep -Fxq 'Z:\run\media\deck\External Drive\fsr' "$RECORD.paths"
-grep -Fxq 'C:\native\dlss' "$RECORD.paths"
+# Retired proprietary runtime overrides must not reach the Windows process.
+! grep -Fq 'dlss' "$RECORD.paths"
+! grep -Fq 'LARP_DLSS_PATH' "$RECORD.env"
 grep -Fxq "Z:${scratch//\//\\}\\my keys.ini" "$RECORD.paths"
 grep -Fq '/run/media/deck/External Drive/fsr' "$RECORD.env"
 

@@ -345,6 +345,9 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     let Some(api) = ffx::api() else {
         return refused("no FidelityFX runtime", ffx::ERROR);
     };
+    if ffx::device_removed() {
+        return refused("the host device is removed", ffx::ERROR);
+    }
     let Some(mut backend) = ffx::backend() else {
         return refused("no host device", ffx::ERROR);
     };
@@ -500,6 +503,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
     let _zone = larp_tracy::zone!("upscaler: FSR dispatch");
     // SAFETY: the title's description of this type.
     let title = unsafe { desc.cast::<DispatchUpscale>().read_unaligned() };
+    if ffx::device_removed() {
+        SKIPPED.fetch_add(1, Relaxed);
+        return ffx::ERROR;
+    }
     let Some(api) = ffx::api() else {
         return ffx::ERROR;
     };

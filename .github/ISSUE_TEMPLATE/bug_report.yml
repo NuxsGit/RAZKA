@@ -30,7 +30,7 @@ body:
     id: driver
     attributes:
       label: GPU driver version
-      description: Include your driver name and version, such as NVIDIA, AMD Software or Mesa.
+      description: Include your driver name and version, such as AMD Software: Adrenalin Edition or Mesa/RADV.
       placeholder: "621.47"
     validations:
       required: true

@@ -276,7 +276,9 @@ impl Replacements {
                         hash.update(&[u8::from(*cmp)]);
                     }
                 }
-                None => hash.update(&[0]),
+                None => {
+                    hash.update(&[0]);
+                }
             }
         }
         *hash.finalize().as_bytes()

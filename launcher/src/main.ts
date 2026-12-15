@@ -497,7 +497,7 @@ function refineFailureNotice({ message: raw, startupError }: ProcessStatus): { t
     if (warnings.length > 0) {
       tips.push(t('check {0} in PC Setup', warnings.map(w => t(w.title)).join(', ')))
     }
-    tips.push(t('close browsers and overlays (Discord, GeForce Experience, RivaTuner)'))
+    tips.push(t('close browsers and overlays (Discord, AMD Software, RivaTuner)'))
 
     const nextStep = tips.length > 0 ? t('To reduce GPU memory pressure: {0}.', tips.join('; ')) : ''
     return {

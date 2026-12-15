@@ -2463,52 +2463,35 @@ pub(super) fn sync_worker_priority(bulk: bool, current_bulk: &mut Option<bool>) 
     crate::host::background_thread(!bulk);
 }
 
-/// Opt-in driver shader compiler thread throttling (`LARP_THROTTLE_NV_COMPILER=1`).
+/// Opt-in D3D12 background-compiler throttling (`LARP_THROTTLE_COMPILER=1`).
 /// Disabled by default: lowering `"D3D Background Thread 0..N"` below `NORMAL`
-/// causes multi-second priority-inversion stalls whenever `larp-list-*` waits
-/// synchronously inside `CreateGraphicsPipelineState`.
+/// can cause priority-inversion stalls when a render thread waits inside
+/// `CreateGraphicsPipelineState`.
 fn sync_driver_compiler_priority(bulk: bool) {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     if !*ENABLED.get_or_init(|| {
-        std::env::var("LARP_THROTTLE_NV_COMPILER")
+        std::env::var("LARP_THROTTLE_COMPILER")
             .is_ok_and(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("on"))
     }) {
         return;
     }
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
-        use std::collections::HashMap;
-        use std::ffi::c_void;
         use std::sync::atomic::AtomicU64;
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
         use windows_sys::Win32::System::Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
         };
-        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
-        use windows_sys::Win32::System::ProcessStatus::{K32GetModuleInformation, MODULEINFO};
         use windows_sys::Win32::System::Threading::{
-            GetCurrentProcess, GetCurrentProcessId, OpenThread, SetThreadPriority,
-            THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL, THREAD_QUERY_LIMITED_INFORMATION,
-            THREAD_SET_LIMITED_INFORMATION,
+            GetCurrentProcessId, OpenThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+            THREAD_PRIORITY_NORMAL, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_LIMITED_INFORMATION,
         };
-
-        #[link(name = "ntdll", kind = "raw-dylib")]
-        unsafe extern "system" {
-            fn NtQueryInformationThread(
-                thread: *mut c_void,
-                class: u32,
-                info: *mut c_void,
-                len: u32,
-                ret_len: *mut u32,
-            ) -> i32;
-        }
 
         #[link(name = "kernelbase", kind = "raw-dylib")]
         unsafe extern "system" {
-            fn GetThreadDescription(thread: *mut c_void, description: *mut *mut u16) -> i32;
+            fn GetThreadDescription(thread: *mut core::ffi::c_void, description: *mut *mut u16) -> i32;
         }
 
-        // Throttle periodic sweeps to at most once every 5s when the state didn't change.
         static LAST_STATE: AtomicU8 = AtomicU8::new(u8::MAX);
         static LAST_SWEEP_MS: AtomicU64 = AtomicU64::new(0);
         static LAST_CHANGED: AtomicUsize = AtomicUsize::new(0);
@@ -2523,44 +2506,46 @@ fn sync_driver_compiler_priority(bulk: bool) {
         LAST_SWEEP_MS.store(now_ms, Ordering::Relaxed);
         LAST_STATE.store(want_state, Ordering::Relaxed);
 
-        let module_range = |name: &std::ffi::CStr| -> Option<(usize, usize)> {
-            // SAFETY: querying module bounds in our own process.
-            unsafe {
-                let h = GetModuleHandleA(name.as_ptr().cast());
-                if h.is_null() {
-                    return None;
-                }
-                let mut mi: MODULEINFO = std::mem::zeroed();
-                if K32GetModuleInformation(
-                    GetCurrentProcess(),
-                    h,
-                    &mut mi,
-                    size_of::<MODULEINFO>() as u32,
-                ) == 0
-                {
-                    return None;
-                }
-                let base = mi.lpBaseOfDll as usize;
-                Some((base, base.saturating_add(mi.SizeOfImage as usize)))
-            }
-        };
-
-        let nvcomp = module_range(c"nvgpucomp64.dll");
-        let nvwgf = module_range(c"nvwgf2umx.dll");
-
-        // Enumerate all threads belonging to our own process via ToolHelp32.
         let me = unsafe { GetCurrentProcessId() };
         let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
         if snap == INVALID_HANDLE_VALUE || snap.is_null() {
             return;
         }
-        let mut tids: Vec<u32> = Vec::with_capacity(128);
+        let mut targets: Vec<u32> = Vec::new();
         let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
         entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        const PREFIX: &[u16] = &[
+            b'D' as u16, b'3' as u16, b'D' as u16, b' ' as u16,
+            b'B' as u16, b'a' as u16, b'c' as u16, b'k' as u16,
+            b'g' as u16, b'r' as u16, b'o' as u16, b'u' as u16,
+            b'n' as u16, b'd' as u16, b' ' as u16, b'T' as u16,
+            b'h' as u16, b'r' as u16, b'e' as u16, b'a' as u16, b'd' as u16,
+        ];
         if unsafe { Thread32First(snap, &mut entry) } != 0 {
             loop {
-                if entry.th32OwnerProcessID == me && entry.th32ThreadID != 0 {
-                    tids.push(entry.th32ThreadID);
+                let tid = entry.th32ThreadID;
+                if entry.th32OwnerProcessID == me && tid != 0 {
+                    let h = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid) };
+                    if !h.is_null() {
+                        let mut description: *mut u16 = std::ptr::null_mut();
+                        if unsafe { GetThreadDescription(h, &mut description) } >= 0
+                            && !description.is_null()
+                        {
+                            unsafe {
+                                let mut len = 0usize;
+                                while len < PREFIX.len() && *description.add(len) != 0 {
+                                    len += 1;
+                                }
+                                if len == PREFIX.len()
+                                    && std::slice::from_raw_parts(description, len) == PREFIX
+                                {
+                                    targets.push(tid);
+                                }
+                                LocalFree(description.cast());
+                            }
+                        }
+                        unsafe { CloseHandle(h) };
+                    }
                 }
                 entry.dwSize = size_of::<THREADENTRY32>() as u32;
                 if unsafe { Thread32Next(snap, &mut entry) } == 0 {
@@ -2569,125 +2554,35 @@ fn sync_driver_compiler_priority(bulk: bool) {
             }
         }
         unsafe { CloseHandle(snap) };
-
-        // UTF-16 prefix for "D3D Background Thread" (D3D12Core.dll background shader compiler pool).
-        const D3D_BG_PREFIX: &[u16] = &[
-            b'D' as u16,
-            b'3' as u16,
-            b'D' as u16,
-            b' ' as u16,
-            b'B' as u16,
-            b'a' as u16,
-            b'c' as u16,
-            b'k' as u16,
-            b'g' as u16,
-            b'r' as u16,
-            b'o' as u16,
-            b'u' as u16,
-            b'n' as u16,
-            b'd' as u16,
-            b' ' as u16,
-            b'T' as u16,
-            b'h' as u16,
-            b'r' as u16,
-            b'e' as u16,
-            b'a' as u16,
-            b'd' as u16,
-        ];
-
-        // Inspect thread descriptions ("D3D Background Thread *") and Win32 start addresses.
-        const THREAD_QUERY_SET_WIN32_START_ADDRESS: u32 = 9;
-        let mut direct_targets: Vec<u32> = Vec::new();
-        let mut d3d_bg_count = 0usize;
-        let mut nvwgf_by_start: HashMap<usize, Vec<u32>> = HashMap::new();
-        for tid in tids {
-            // SAFETY: querying description and start address of a thread in our own process.
-            let h = unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid) };
-            if h.is_null() {
-                continue;
-            }
-            let mut desc_ptr: *mut u16 = std::ptr::null_mut();
-            let mut matched_desc = false;
-            if unsafe { GetThreadDescription(h, &mut desc_ptr) } >= 0 && !desc_ptr.is_null() {
-                // SAFETY: GetThreadDescription returns a NUL-terminated UTF-16 string.
-                unsafe {
-                    let mut len = 0usize;
-                    while len < D3D_BG_PREFIX.len() && *desc_ptr.add(len) != 0 {
-                        len += 1;
-                    }
-                    if len == D3D_BG_PREFIX.len()
-                        && std::slice::from_raw_parts(desc_ptr, len) == D3D_BG_PREFIX
-                    {
-                        matched_desc = true;
-                    }
-                    LocalFree(desc_ptr.cast());
-                }
-            }
-            if matched_desc {
-                unsafe { CloseHandle(h) };
-                direct_targets.push(tid);
-                d3d_bg_count += 1;
-                continue;
-            }
-            let mut start_addr = 0usize;
-            let st = unsafe {
-                NtQueryInformationThread(
-                    h,
-                    THREAD_QUERY_SET_WIN32_START_ADDRESS,
-                    (&raw mut start_addr).cast(),
-                    size_of::<usize>() as u32,
-                    std::ptr::null_mut(),
-                )
-            };
-            unsafe { CloseHandle(h) };
-            if st < 0 || start_addr == 0 {
-                continue;
-            }
-            if nvcomp.is_some_and(|(lo, hi)| start_addr >= lo && start_addr < hi) {
-                direct_targets.push(tid);
-            } else if nvwgf.is_some_and(|(lo, hi)| start_addr >= lo && start_addr < hi) {
-                nvwgf_by_start.entry(start_addr).or_default().push(tid);
-            }
-        }
-        for (_addr, group) in nvwgf_by_start {
-            if group.len() >= 3 {
-                direct_targets.extend(group);
-            }
-        }
-        if direct_targets.is_empty() {
+        if targets.is_empty() {
             return;
         }
-        static IN_WORLD_PRIO: OnceLock<i32> = OnceLock::new();
-        let in_world_prio = *IN_WORLD_PRIO.get_or_init(|| {
-            std::env::var("LARP_NV_COMPILER_PRIO")
+        static IN_GAME_PRIORITY: OnceLock<i32> = OnceLock::new();
+        let in_game = *IN_GAME_PRIORITY.get_or_init(|| {
+            std::env::var("LARP_COMPILER_PRIO")
                 .ok()
                 .and_then(|s| s.trim().parse::<i32>().ok())
                 .map(|p| p.clamp(-15, 0))
                 .unwrap_or(THREAD_PRIORITY_BELOW_NORMAL)
         });
-        let target_prio = if bulk {
-            THREAD_PRIORITY_NORMAL
-        } else {
-            in_world_prio
-        };
+        let priority = if bulk { THREAD_PRIORITY_NORMAL } else { in_game };
         let mut changed = 0usize;
-        for tid in direct_targets {
+        for tid in targets {
             let h = unsafe { OpenThread(THREAD_SET_LIMITED_INFORMATION, 0, tid) };
             if !h.is_null() {
-                if unsafe { SetThreadPriority(h, target_prio) } != 0 {
+                if unsafe { SetThreadPriority(h, priority) } != 0 {
                     changed += 1;
                 }
                 unsafe { CloseHandle(h) };
             }
         }
-        let prev_changed = LAST_CHANGED.swap(changed, Ordering::Relaxed);
-        if changed > 0 && (prev_state != want_state || prev_changed != changed) {
+        let previous = LAST_CHANGED.swap(changed, Ordering::Relaxed);
+        if changed > 0 && (prev_state != want_state || previous != changed) {
             tracing::info!(
                 threads = changed,
-                d3d_bg = d3d_bg_count,
                 bulk,
-                priority = target_prio,
-                "D3D12/NVIDIA driver shader compiler pool priority adjusted"
+                priority,
+                "D3D12 background shader compiler priority adjusted"
             );
         }
     }

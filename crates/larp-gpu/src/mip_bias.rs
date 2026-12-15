@@ -40,7 +40,7 @@ const SUMMARY_AFTER: Duration = Duration::from_secs(30);
 const MAX_OFFSET: f32 = 16.0;
 
 /// The scene's width over the display's width while AMD FSR is active, as f32
-/// bits (`0`: upscaler off or unknown). Updated by `crate::dlss` via [`set_scale`].
+/// bits (`0`: upscaler off or unknown). Updated by `crate::upscaler` via [`set_scale`].
 static RENDER_RATIO: AtomicU32 = AtomicU32::new(0);
 /// Set once the one-time histogram summary has been logged so steady-state
 /// sampler creation never touches the stats mutex.
