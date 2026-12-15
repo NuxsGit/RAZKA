@@ -1279,8 +1279,9 @@ mod tests {
     fn retired_upscaler_names_resolve_to_amd_auto() {
         for target in [Target::Upscaler, Target::FrameGenerator] {
             let def = SETTINGS.iter().find(|d| d.target == target).unwrap();
+            let auto = Some(def.choices.iter().position(|c| c.text == "auto"));
             for text in ["dlss", "xess", "XESS"] {
-                assert_eq!(parse(def, text), Some(Some(1)), "{text}");
+                assert_eq!(parse(def, text), auto, "{text}");
             }
         }
     }
