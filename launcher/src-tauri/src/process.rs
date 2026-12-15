@@ -1887,6 +1887,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("launcher");
         let game = temp.path().join("game");
+        fs::create_dir_all(&game).unwrap();
         fs::write(game.join(GAME_EXE), b"exe").unwrap();
         let mut config = Config {
             paths: config::Paths {

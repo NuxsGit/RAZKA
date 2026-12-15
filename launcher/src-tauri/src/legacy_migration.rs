@@ -1689,11 +1689,9 @@ fn decode_ini(bytes: &[u8]) -> Result<String> {
 fn adapt_settings_bytes(bytes: &[u8], amd: bool) -> Result<(Vec<u8>, Vec<String>)> {
     let utf16 = bytes.starts_with(&[0xff, 0xfe]);
     let original = decode_ini(bytes)?;
-    let (adapted, changes) = if amd {
-        adapt_amd_settings(&original)
-    } else {
-        (original, Vec::new())
-    };
+    // Retired provider settings are invalid on the AMD-only runtime regardless
+    // of the currently detected adapter; only Radeon defaults depend on `amd`.
+    let (adapted, changes) = adapt_settings(&original, amd);
     if !utf16 {
         return Ok((adapted.into_bytes(), changes));
     }
