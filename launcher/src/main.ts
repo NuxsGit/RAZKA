@@ -5186,9 +5186,9 @@ function mountShell(): void {
 
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="RAZKA ${tx('by skuza')}">
+          <div class="wordmark" data-tauri-drag-region aria-label="RAZKA ${tx('by NuxsDev')}">
             <span class="wordmark-name" data-tauri-drag-region>RAZKA</span>
-            <span class="wordmark-by" data-tauri-drag-region>${tx('by skuza')}</span>
+            <span class="wordmark-by" data-tauri-drag-region>${tx('by NuxsDev')}</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${TABS.map(
@@ -5207,9 +5207,9 @@ function mountShell(): void {
           </nav>
           <div class="rail-footer">
             <div class="rail-links">
-              <button type="button" class="rail-link fluxer" data-action="open-link" data-link="fluxer" title="${tx('Join the RAZKA server on Fluxer')}">
-                <span class="rail-link-icon">${icons.chat}</span>
-                <span class="rail-link-text"><strong>${tx('Join Fluxer')}</strong><small>${tx('RAZKA community')}</small></span>
+              <button type="button" class="rail-link github" data-action="open-link" data-link="github" title="${tx('Open RAZKA on GitHub and report a bug')}">
+                <span class="rail-link-icon">${icons.github}</span>
+                <span class="rail-link-text"><strong>${tx('GitHub RAZKA')}</strong><small>${tx('Report a bug')}</small></span>
               </button>
               <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="${tx('Support RAZKA on Ko-fi')}">
                 <span class="rail-link-icon">${icons.kofi}</span>

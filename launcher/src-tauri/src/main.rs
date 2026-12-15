@@ -298,8 +298,8 @@ async fn install_update(
 
 /// Community links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
-    ("fluxer", "https://fluxer.gg/KWtkSeP9"),
-    ("kofi", "https://ko-fi.com/skuza"),
+    ("github", "https://github.com/NuxsGit/RAZKA"),
+    ("kofi", "https://ko-fi.com/benuuk47"),
     ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
@@ -571,6 +571,8 @@ fn main() {
             } else {
                 let current = app.path().app_config_dir()?;
                 if let Ok(config_root) = app.path().config_dir() {
+                    // Preserve profiles created under either previous application identifier.
+                    adopt_vodka_config_dir(&config_root.join("app.skuza.razka"), &current);
                     adopt_vodka_config_dir(&config_root.join("app.skuza.vodka"), &current);
                 }
                 current
@@ -666,11 +668,11 @@ fn release_only_reuses_an_existing_legacy_configuration() {
     assert!(use_legacy_directory(&old, false));
 }
 
-/// VODKA -> RAZKA identifier migration (`app.skuza.vodka` -> `app.skuza.razka`).
-/// When the new RAZKA app-config dir has no `launcher-config.json` yet but the
-/// pre-rebrand one does, copy the legacy profile over without overwriting
-/// anything and without deleting the original folder. Best-effort: on any I/O
-/// error the launcher simply starts with its defaults.
+/// Adopt a profile from an older application identifier into the current RAZKA config directory.
+/// When the new app-config dir has no `launcher-config.json` yet but the
+/// previous one does, copy the profile over without overwriting anything and
+/// without deleting the original folder. Best-effort: on any I/O error the
+/// launcher simply starts with its defaults.
 fn adopt_vodka_config_dir(previous: &Path, current: &Path) {
     if previous == current
         || current.join("launcher-config.json").is_file()
@@ -711,10 +713,10 @@ fn copy_missing_tree(source: &Path, dest: &Path, depth: usize) -> std::io::Resul
 }
 
 #[test]
-fn vodka_config_dir_is_adopted_once_without_overwriting_razka_settings() {
+fn legacy_config_dir_is_adopted_once_without_overwriting_razka_settings() {
     let temp = tempfile::tempdir().unwrap();
     let previous = temp.path().join("app.skuza.vodka");
-    let current = temp.path().join("app.skuza.razka");
+    let current = temp.path().join("app.nuxsdev.razka");
     fs::create_dir_all(previous.join("webview")).unwrap();
     fs::write(previous.join("launcher-config.json"), b"{\"vodka\":true}").unwrap();
     fs::write(previous.join("webview/Local Storage leveldb"), b"zoom").unwrap();
