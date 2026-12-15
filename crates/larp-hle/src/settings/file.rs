@@ -176,7 +176,7 @@ pub(super) fn default_text() -> String {
         out.push_str(&format!("[{}]\n", section(page)));
         for s in SETTINGS
             .iter()
-            .filter(|s| s.page == page && !s.at_launch() && !s.ini_only())
+            .filter(|s| s.page == page && !s.at_launch())
         {
             out.push('\n');
             out.push_str(&format!("; {}. {}\n", s.label, s.about));

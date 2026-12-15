@@ -1,6 +1,15 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Turn on Frame Generation above to choose Auto or FSR.": "Turn on Frame Generation above to choose FSR or XeSS.",
+  "FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.": "FSR FG produces 1 interpolated frame (2×). Higher backend targets are shown but never faked.",
+  "Choose Auto or FSR to adjust this.": "조정하려면 FSR 또는 Auto를 선택하세요.",
+  "Detect your old installation, remove retired vendor settings, and keep a timestamped backup of everything replaced.": "이전 설치를 감지하고 Radeon에서 호환되지 않는 NVIDIA 설정을 조정하며 교체하는 모든 항목의 날짜·시간 백업을 보관합니다.",
+  "AMD FSR Frame Generation runs at 2×.": "FSR 프레임 생성은 2×만 지원합니다.",
+  "Auto uses AMD FSR 3.1 on this Radeon GPU. FSR 4 ML requires RDNA 4; other requests fall back to FSR 3.1.": "자동 모드에서는 FidelityFX가 이 GPU에 맞게 RDNA 4의 FSR 4 또는 RDNA 3의 FSR 3.1을 선택합니다. FSR 4를 명시적으로 요청하더라도 RDNA 4 외부에서는 FSR 3.1이 사용됩니다.",
+  "AMD-only runtime": "AMD 기술 — Restore FSR Auto",
+  "FidelityFX recovery": "AMD 기술 — Restore FSR Auto",
+  "If a provider fails to load, restore FSR Auto and verify the three signed AMD FidelityFX DLLs on the Runtimes page. No NVIDIA or Intel runtime is loaded.": "Restore FSR Auto — 런타임 · AMD FidelityFX",
   // RAZKA — rebrand
   "Set up RAZKA": "RAZKA 초기 설정",
   "RAZKA version": "RAZKA 버전",

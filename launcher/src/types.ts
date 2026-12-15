@@ -15,7 +15,7 @@ export type Language =
   | 'tr'
   | 'ko'
 export type Tab = 'Play' | 'Radeon' | 'Setup' | 'Settings' | 'Mods' | 'Runtimes' | 'Console'
-export type ProcessKind = 'play' | 'shaders' | 'profile'
+export type ProcessKind = 'play' | 'shaders'
 export type SettingsTab = 'graphics' | 'upscaling' | 'radeon' | 'keybinds' | 'game' | 'advanced'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
 export type PromptStyle = 'auto' | 'keys' | 'xbox' | 'playstation'
@@ -45,8 +45,6 @@ export interface LaunchOptions {
   keptMipsMb: number | null
   ultimateEdition: boolean
   viceCityPack: boolean
-  dlssPreset: string
-  dlssInt8: string
   rt: string
   mipBias: number | null
   subrenderWorkers: number
@@ -69,8 +67,6 @@ export interface LaunchOptions {
   dsLightbar: string
   dsHaptics: boolean
   dstorageCacheGb: number | null
-  useMfgUnlocker: boolean
-  mfgUnlocker: string
 }
 
 export interface Theme {

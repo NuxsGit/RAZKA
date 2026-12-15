@@ -196,12 +196,6 @@ enum Command {
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
-    /// Put NVIDIA's shader heap setting into this program's driver profile
-    /// (`larp-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
-    /// administrator rights, 3 nothing to do here.
-    // VILauncher reports the hyphenated spelling (#668).
-    #[command(visible_alias = "nv-profile")]
-    Nvprofile,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -321,7 +315,6 @@ fn main() -> Result<()> {
             )
         }
         Command::Config => show_config(),
-        Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
     }
 }
 
@@ -359,33 +352,5 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::error::ErrorKind;
 
-    #[test]
-    fn nvprofile_answers_to_nv_profile_too() {
-        for name in ["nvprofile", "nv-profile"] {
-            let cli =
-                Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(matches!(cli.command, Command::Nvprofile), "{name}");
-            let help = Cli::try_parse_from(["vodka", name, "--help"])
-                .err()
-                .expect("subcommand help");
-            assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
-        }
-        assert!(Cli::try_parse_from(["vodka", "nv_profile"]).is_err());
-    }
-
-    #[test]
-    fn nvprofile_alias_is_visible_in_help() {
-        let help = Cli::try_parse_from(["vodka", "--help"])
-            .err()
-            .expect("top-level help");
-        assert_eq!(help.kind(), ErrorKind::DisplayHelp);
-        let text = help.to_string();
-        assert!(
-            text.split_whitespace().any(|word| word == "nvprofile"),
-            "{text}"
-        );
-        assert!(text.contains("nv-profile"), "{text}");
-    }
 }

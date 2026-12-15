@@ -42,59 +42,36 @@ test('Windows display language, regional aliases and manual overrides', async ()
   assert.equal(t('toString'), 'toString')
 })
 
-test('Game Default labels only the upscaler and preserves the saved off value', () => {
-  const button = key => segmentedTitleControls[key].find(option => option.value === 'off')
-  assert.equal(button('upscaler').label, 'Game Default (TAAU)')
-  assert.equal(button('reflex').label, 'Off')
-  assert.equal(renderDimensions('series-s', 'default', 'native', button('upscaler').value, true), '')
+test('Game Default labels only TAAU and AMD providers expose Auto or FSR', () => {
+  const options = segmentedTitleControls.upscaler
+  assert.equal(options.find(option => option.value === 'off').label, 'Game Default (TAAU)')
+  assert.deepEqual(options.map(option => option.value), ['default', 'off', 'fsr'])
+  assert.deepEqual(segmentedTitleControls.frame_generator.map(option => option.value), ['default', 'fsr'])
+  assert.equal(segmentedTitleControls.reflex, undefined)
+  assert.equal(renderDimensions('series-s', 'default', 'native', 'off'), '')
 })
 
-test('Series S native mode matches supported DLSS output sizes', () => {
-  for (const mode of ['dlss', 'default']) {
-    for (const size of ['default', '1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1440']) assert.ok(allowsNative('series-s', size, mode, true))
-    for (const size of ['2560x1600', '3440x1440', '3840x2160', '3840x2400', 'unknown']) assert.ok(!allowsNative('series-s', size, mode, true))
-  }
-  for (const mode of ['fsr', 'xess', 'off']) assert.ok(!allowsNative('series-s', '1280x720', mode, true))
-  assert.ok(!allowsNative('series-s', '1280x720', 'default', false))
-  assert.ok(allowsNative('series-x', '3840x2160', 'dlss', true))
+test('Native AA requires Series X and Series S falls back to Quality', () => {
+  assert.equal(allowsNative('series-s'), false)
+  assert.equal(allowsNative('series-x'), true)
+  assert.equal(renderDimensions('series-s', '1920x1080', 'native', 'fsr'), '1280×720')
+  assert.equal(renderDimensions('series-x', '1920x1080', 'native', 'fsr'), '1920×1080')
+  assert.equal(renderDimensions('series-s', '3440x1440', 'native', 'fsr'), '2288×960')
+  assert.equal(renderDimensions('series-x', '3440x1440', 'native', 'fsr'), '3440×1440')
 })
 
-test('DLSS preview follows the output resolution on both profiles', () => {
-  for (const profile of ['series-s', 'series-x']) {
-    for (const [mode, size] of Object.entries({
-      native: '1920×1080', 'ultra quality': '1472×832', quality: '1280×720',
-      balanced: '1120×624', performance: '960×544', 'ultra performance': '640×368', default: '960×544',
-    })) assert.equal(renderDimensions(profile, '1920x1080', mode, 'dlss', true), size)
-  }
-  assert.equal(renderDimensions('series-s', '3440x1440', 'balanced', 'dlss', true), '2000×832')
-  assert.equal(renderDimensions('series-s', '3440x1440', 'native', 'dlss', true), '2288×960')
-  assert.equal(renderDimensions('series-x', '3440x1440', 'native', 'dlss', true), '3440×1440')
-  assert.equal(renderDimensions('series-x', '3440x1440', 'performance', 'dlss', true), '1728×720')
-  assert.equal(renderDimensions('series-s', '2560x1440', 'balanced', 'dlss', true), '1488×832')
-  assert.equal(renderDimensions('series-s', 'default', 'native', 'default', true), '1920×1080')
-  assert.equal(renderDimensions('series-s', '2560x1440', 'quality', 'dlss', true), '1712×960')
-  assert.equal(renderDimensions('series-s', '3840x2160', 'native', 'dlss', true), '2560×1440')
-  assert.equal(renderDimensions('series-x', 'default', 'native', 'dlss', true), '3840×2160')
-  assert.equal(renderDimensions('series-s', 'default', 'performance', 'fsr', true), '960×544')
-  assert.equal(renderDimensions('series-s', 'default', 'performance', 'off', true), '')
-})
-
-test('FSR render-size targets stay aligned and universal across GPU vendors', () => {
+test('FSR render-size targets stay aligned on both console profiles', () => {
   const sizes = {
     native: '1920×1080', 'ultra quality': '1472×832', quality: '1280×720',
     balanced: '1120×624', performance: '960×544', 'ultra performance': '640×368', default: '960×544',
   }
-  for (const nvidia of [false, true]) {
-    for (const [mode, expected] of Object.entries(sizes)) {
-      const seriesS = mode === 'native' ? sizes.quality : expected
-      assert.equal(renderDimensions('series-s', '1920x1080', mode, 'fsr', nvidia), seriesS, `Series S ${mode} nvidia=${nvidia}`)
-      assert.equal(renderDimensions('series-x', '1920x1080', mode, 'fsr', nvidia), expected, `Series X ${mode} nvidia=${nvidia}`)
-    }
-    assert.equal(renderDimensions('series-x', '3840x2160', 'performance', 'fsr', nvidia), '1920×1088')
-    assert.equal(renderDimensions('series-x', '2560x1440', 'balanced', 'fsr', nvidia), '1488×832')
+  for (const [mode, expected] of Object.entries(sizes)) {
+    assert.equal(renderDimensions('series-s', '1920x1080', mode, 'fsr'), mode === 'native' ? sizes.quality : expected)
+    assert.equal(renderDimensions('series-x', '1920x1080', mode, 'fsr'), expected)
   }
-  assert.equal(renderDimensions('series-s', '1920x1080', 'performance', 'xess', false), '960×544')
-  assert.equal(renderDimensions('series-s', '1920x1080', 'performance', 'off', false), '')
+  assert.equal(renderDimensions('series-x', '3840x2160', 'performance', 'fsr'), '1920×1088')
+  assert.equal(renderDimensions('series-x', '2560x1440', 'balanced', 'fsr'), '1488×832')
+  assert.equal(renderDimensions('series-s', '1920x1080', 'performance', 'off'), '')
 })
 
 test('PlayStation input uses one localized select and preserves effects while SDL is selected', async () => {
@@ -206,13 +183,12 @@ test('segmented controls translate visible labels without changing stored values
   }
 })
 
-test('DLSS choices preserve model letters, precision and sparsity in every language', async () => {
-  const technical = label => (label.match(/(?<!\p{L})(?:[A-Z]|FP16|INT8|2:4)(?!\p{L})/gu) ?? []).sort()
+test('AMD technical labels preserve FSR, RDNA and FP16 tokens in every language', async () => {
+  const technical = label => (label.match(/(?<!\p{L})(?:FSR|RDNA|FP16|DP4a|WMMA|2×)(?!\p{L})/gu) ?? []).sort()
   for (const code of languages) {
     await setLanguage(code, null)
-    for (const key of ['dlssInt8', 'dlssPreset']) {
-      const { choices } = launchFields.find(field => field.key === key)
-      for (const [, label] of choices) assert.deepEqual(technical(t(label)), technical(label), code + ' ' + label)
+    for (const label of ['FSR 3.1', 'FP16 / DP4a', 'WMMA / FP8']) {
+      assert.deepEqual(technical(t(label)), technical(label), code + ' ' + label)
     }
   }
 })
@@ -307,7 +283,7 @@ function requiredMessages() {
   const finished = completion.match(/format!\("([^"]+)", kind\.label\(\)\)/)[1]
   const kindLabels = processSource.match(/fn label\(self\).*?match self \{([^}]+)}/s)[1]
   for (const [, label] of kindLabels.matchAll(/Self::\w+ => "([^"]+)"/g)) required.add(finished.replace('{}', label))
-  const brands = /^(?:Xbox|PlayStation|DLSS|XeSS|FSR|RCAS|CAS|NVIDIA Reflex|VODKA|RAZKA|HDR10|Series [XS]|USB|LS\+RS|[LR][SBT]|[A-Z]|MB|GB|MiB|GiB|vodka\.exe)$/
+  const brands = /^(?:Xbox|PlayStation|FSR|RCAS|CAS|VODKA|RAZKA|HDR10|Series [XS]|USB|LS\+RS|[LR][SBT]|[A-Z]|MB|GB|MiB|GiB|vodka\.exe)$/
   return [...required].filter(key => /[a-z]/i.test(key) && !brands.test(key))
 }
 
@@ -457,12 +433,12 @@ test('save import results and option changes render localized, escaped labels', 
     icons: {}, saveSources: [{ label: 'Backup', dataDir: path, slots: 1 }], setupResults, setupBusy: false,
     saveConfig: async text => { notice = text }, refreshSettingsViewPreservingFocus() {},
   })
-  const field = launchFields.find(f => f.key === 'dlssInt8')
-  const preset = field.choices.find(([id]) => id === 'm-perf')[1]
+  const field = launchFields.find(f => f.key === 'prepareMode')
+  const preset = field.choices.find(([id]) => id === 'balanced')[1]
   for (const code of languages) {
     await setLanguage(code, null)
-    setLaunchOptionValue('dlssInt8', 'm-perf')
-    assert.equal(config.launch.dlssInt8, 'm-perf')
+    setLaunchOptionValue('prepareMode', 'balanced')
+    assert.equal(config.launch.prepareMode, 'balanced')
     assert.equal(notice, t(field.label) + ': ' + t(preset), code)
     const imported = t('Imported {0} save files.', '3')
     for (const [raw, expected] of [
@@ -578,7 +554,6 @@ test('Radeon long-form copy is really translated and superseded keys are purged'
   const superseded = [
     'GitHub RAZKA / Report a bug',
     'Estimate on a 60 FPS real-frame baseline',
-    'XeSS compatibility mode is active. Choose an FSR target above or use Restore FSR Auto in the Radeon Control Center to return to FidelityFX.',
     'Game Default (TAAU) is active. Choose an FSR target above to enable FidelityFX upscaling.',
   ]
   for (const code of languages) {

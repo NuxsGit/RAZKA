@@ -88,8 +88,6 @@ pub struct LaunchOptions {
     pub kept_mips_mb: Option<u64>,
     pub ultimate_edition: bool,
     pub vice_city_pack: bool,
-    pub dlss_preset: String,
-    pub dlss_int8: String,
     pub rt: String,
     pub mip_bias: Option<f32>,
     pub subrender_workers: u8,
@@ -113,8 +111,6 @@ pub struct LaunchOptions {
     pub ds_lightbar: String,
     pub ds_haptics: bool,
     pub dstorage_cache_gb: Option<u64>,
-    pub use_mfg_unlocker: bool,
-    pub mfg_unlocker: PathBuf,
 }
 
 impl Default for LaunchOptions {
@@ -129,8 +125,6 @@ impl Default for LaunchOptions {
             kept_mips_mb: None,
             ultimate_edition: false,
             vice_city_pack: false,
-            dlss_preset: DEFAULT.into(),
-            dlss_int8: "off".into(),
             rt: "hardware".into(),
             mip_bias: None,
             subrender_workers: 8,
@@ -153,8 +147,6 @@ impl Default for LaunchOptions {
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
             dstorage_cache_gb: None,
-            use_mfg_unlocker: true,
-            mfg_unlocker: PathBuf::new(),
         }
     }
 }
@@ -376,13 +368,12 @@ impl Config {
 
     /// Build an active RAZKA configuration from legacy launcher preferences.
     /// User preferences survive, but paths are rebound to the migration
-    /// destinations and NVIDIA-only launch options are disabled on Radeon.
+    /// destinations. Retired vendor launch options are ignored.
     pub fn for_legacy_import(
         &self,
         bytes: &[u8],
         dest: &ImportedPaths,
-        amd: bool,
-        adjustments: &mut Vec<String>,
+        _adjustments: &mut Vec<String>,
     ) -> Result<Self> {
         let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         let value: serde_json::Value =
@@ -432,9 +423,6 @@ impl Config {
         }
 
         let launch = &mut next.launch;
-        // Never retain a DLL path into the old installation. An empty path
-        // auto-resolves MFGUnlocker beside the active RAZKA runtime or game.
-        launch.mfg_unlocker = PathBuf::new();
         if !matches!(launch.console.as_str(), "series-x" | "series-s") {
             launch.console = self.launch.console.clone();
         }
@@ -444,12 +432,6 @@ impl Config {
             })
         {
             launch.resolution = self.launch.resolution.clone();
-        }
-        if !matches!(launch.dlss_preset.as_str(), "default" | "M" | "L" | "K" | "J" | "E" | "D" | "C" | "B" | "A") {
-            launch.dlss_preset = DEFAULT.into();
-        }
-        if !matches!(launch.dlss_int8.as_str(), "off" | "auto-precision" | "auto-performance" | "m-int8" | "m-perf" | "l-int8" | "l-perf") {
-            launch.dlss_int8 = "off".into();
         }
         if !matches!(launch.rt.as_str(), "hardware" | "off") {
             launch.rt = "hardware".into();
@@ -488,21 +470,6 @@ impl Config {
                 && digits.bytes().all(|b| b.is_ascii_hexdigit())
         });
 
-        if amd {
-            if launch.use_mfg_unlocker || !launch.mfg_unlocker.as_os_str().is_empty() {
-                launch.use_mfg_unlocker = false;
-                launch.mfg_unlocker = PathBuf::new();
-                adjustments.push("launcher.useMfgUnlocker: on → off".into());
-            }
-            if launch.dlss_int8 != "off" {
-                adjustments.push(format!("launcher.dlssInt8: {} → off", launch.dlss_int8));
-                launch.dlss_int8 = "off".into();
-            }
-            if launch.dlss_preset != DEFAULT {
-                adjustments.push(format!("launcher.dlssPreset: {} → default", launch.dlss_preset));
-                launch.dlss_preset = DEFAULT.into();
-            }
-        }
         next.validate()?;
         Ok(next)
     }
@@ -532,26 +499,6 @@ impl Config {
                             .any(|choice| choice.text == options.resolution)
                 }),
             "Choose a supported resolution"
-        );
-        ensure!(
-            matches!(
-                options.dlss_preset.as_str(),
-                "default" | "M" | "L" | "K" | "J" | "E" | "D" | "C" | "B" | "A"
-            ),
-            "Choose a supported DLSS preset"
-        );
-        ensure!(
-            matches!(
-                options.dlss_int8.as_str(),
-                "off"
-                    | "auto-precision"
-                    | "auto-performance"
-                    | "m-int8"
-                    | "m-perf"
-                    | "l-int8"
-                    | "l-perf"
-            ),
-            "Choose a supported DLSS INT8 mode"
         );
         ensure!(
             matches!(options.rt.as_str(), "hardware" | "off"),
@@ -720,15 +667,14 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                 "Select a shader replacement folder"
             );
         }
-        "bindings" | "mfgUnlocker" => {
-            let ext = if key == "bindings" { "ini" } else { "dll" };
+        "bindings" => {
             ensure!(
                 path.as_os_str().is_empty()
                     || (absolute(path)?.is_file()
                         && path
                             .extension()
-                            .is_some_and(|given| given.eq_ignore_ascii_case(ext))),
-                "Select an existing .{ext} file"
+                            .is_some_and(|given| given.eq_ignore_ascii_case("ini"))),
+                "Select an existing .ini file"
             );
         }
         _ => anyhow::bail!("Unknown path field"),
@@ -814,30 +760,6 @@ mod tests {
     }
 
     #[test]
-    fn dlss_int8_defaults_to_off_and_validates_modes() {
-        let mut config: Config =
-            serde_json::from_str(r#"{"launch": {"dlssPreset": "K"}}"#).unwrap();
-        assert_eq!(config.launch.dlss_int8, "off");
-        for mode in [
-            "off",
-            "auto-precision",
-            "auto-performance",
-            "m-int8",
-            "m-perf",
-            "l-int8",
-            "l-perf",
-        ] {
-            config.launch.dlss_int8 = mode.into();
-            config.validate().unwrap();
-        }
-        config.launch.dlss_int8 = "unsupported".into();
-        assert_eq!(
-            config.validate().unwrap_err().to_string(),
-            "Choose a supported DLSS INT8 mode"
-        );
-    }
-
-    #[test]
     fn launcher_language_follows_windows_unless_explicitly_chosen() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("launcher-config.json");
@@ -897,33 +819,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_import_rebinds_paths_and_only_disables_nvidia_options_on_amd() {
+    fn legacy_import_rebinds_paths_and_drops_retired_vendor_options() {
         let dir = tempfile::tempdir().unwrap();
         let mut current = Config::default();
         current.paths.larp_exe = dir.path().join("RAZKA/vodka.exe");
         current.paths.data_dir = dir.path().join("RAZKA/data");
-        current.paths.cache_dir = dir.path().join("RAZKA/cache");
-        current.paths.bindings = dir.path().join("RAZKA/bindings.ini");
         current.language = "en".into();
-        current.theme.preset = "ember".into();
-        let paths_only = dir.path().join("launcher-settings.json");
-        fs::write(
-            &paths_only,
-            format!(r#"{{"dataDir":{}}}"#, serde_json::to_string(&dir.path().join("old/data")).unwrap()),
-        )
-        .unwrap();
-        assert_eq!(
-            read_legacy_paths(&paths_only).unwrap().data_dir,
-            dir.path().join("old/data")
-        );
-        let mut adjustments = Vec::new();
-        let unchanged = current
-            .for_legacy_import(&fs::read(&paths_only).unwrap(), &ImportedPaths::default(), false, &mut adjustments)
-            .unwrap();
-        assert_eq!(unchanged.language, "en");
-        assert_eq!(unchanged.theme.preset, "ember");
-        assert!(unchanged.launch.use_mfg_unlocker);
-
         let legacy = serde_json::to_vec(&serde_json::json!({
             "language": "fr",
             "paths": { "dataDir": "relative/is/not/accepted" },
@@ -932,40 +833,27 @@ mod tests {
                 "dlssPreset": "K",
                 "dlssInt8": "m-perf",
                 "useMfgUnlocker": true,
-                "mfgUnlocker": dir.path().join("old/mfg/MFGUnlocker.dll"),
+                "mfgUnlocker": "old/mfg/MFGUnlocker.dll",
                 "mipBias": -0.5
             },
             "theme": { "preset": "paper" }
-        }))
-        .unwrap();
+        })).unwrap();
         let dest = ImportedPaths {
             data_dir: Some(dir.path().join("new/data")),
-            cache_dir: Some(dir.path().join("new/cache")),
-            bindings: Some(dir.path().join("new/bindings.ini")),
             ..ImportedPaths::default()
         };
-        let mut adjustments = Vec::new();
-        let amd = current
-            .for_legacy_import(&legacy, &dest, true, &mut adjustments)
+        let imported = current
+            .for_legacy_import(&legacy, &dest, &mut Vec::new())
             .unwrap();
-        assert_eq!(amd.language, "fr");
-        assert_eq!(amd.theme.preset, "paper");
-        assert_eq!(amd.launch.console, "series-x");
-        assert_eq!(amd.launch.mip_bias, Some(-0.5));
-        assert_eq!(amd.launch.dlss_preset, DEFAULT);
-        assert_eq!(amd.launch.dlss_int8, "off");
-        assert!(!amd.launch.use_mfg_unlocker);
-        assert!(amd.launch.mfg_unlocker.as_os_str().is_empty());
-        assert_eq!(amd.paths.data_dir, dir.path().join("new/data"));
-        assert_eq!(adjustments.len(), 3);
-
-        let nvidia = current
-            .for_legacy_import(&legacy, &dest, false, &mut Vec::new())
-            .unwrap();
-        assert_eq!(nvidia.launch.dlss_preset, "K");
-        assert_eq!(nvidia.launch.dlss_int8, "m-perf");
-        assert!(nvidia.launch.use_mfg_unlocker);
-        assert!(nvidia.launch.mfg_unlocker.as_os_str().is_empty());
+        assert_eq!(imported.language, "fr");
+        assert_eq!(imported.theme.preset, "paper");
+        assert_eq!(imported.launch.console, "series-x");
+        assert_eq!(imported.launch.mip_bias, Some(-0.5));
+        assert_eq!(imported.paths.data_dir, dir.path().join("new/data"));
+        let saved = serde_json::to_value(&imported).unwrap();
+        for key in ["dlssPreset", "dlssInt8", "useMfgUnlocker", "mfgUnlocker"] {
+            assert!(saved["launch"].get(key).is_none(), "{key}");
+        }
     }
 
     #[test]

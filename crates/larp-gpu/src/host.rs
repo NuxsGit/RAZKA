@@ -288,7 +288,6 @@ pub(crate) struct Host {
     /// ([`Host::video_memory`]); `None` if the system does not name it.
     adapter: Option<IDXGIAdapter3>,
     /// Use the unoptimized tiled-shadow shader on affected Blackwell drivers.
-    shadow_od: bool,
 }
 
 // SAFETY: D3D12 devices, queues, fences and descriptor heaps are
@@ -1911,12 +1910,11 @@ pub(crate) fn disable_thread_power_throttling() {
 
 /// Per-frame microsecond breakdown slots for hitch diagnostics (`LARP_HITCH_MS`).
 pub(crate) const HITCH_PRESENT: usize = 0;
-pub(crate) const HITCH_DLSSFG: usize = 1;
+pub(crate) const HITCH_FRAMEGEN: usize = 1;
 pub(crate) const HITCH_PREP: usize = 2;
 pub(crate) const HITCH_PRE_PREP: usize = 3;
 pub(crate) const HITCH_GPU_WAIT: usize = 4;
 pub(crate) const HITCH_THIN_WAIT: usize = 5;
-pub(crate) const HITCH_REFLEX: usize = 6;
 pub(crate) const HITCH_FRAME_WAIT: usize = 7;
 pub(crate) const HITCH_HEAPFEED: usize = 8;
 pub(crate) const HITCH_PSO_WAIT: usize = 9;
@@ -1977,12 +1975,6 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         }
     }
     tracing::error!("{text}");
-    // The card driver's dump of the fault, if Aftermath is on: written by
-    // a thread of the driver's, which the end of the process would cut off.
-    #[cfg(feature = "aftermath")]
-    if removed {
-        crate::aftermath::wait_dump();
-    }
     // vkd3d-proton marks the device removed before it writes its fault
     // report (up to 5 s to see the loss, 1 s for the driver's report: its
     // `device.c`, `d3d12_device_report_fault`); ending the process at once
@@ -2018,31 +2010,10 @@ fn vkd3d_reports_faults() -> Option<String> {
 
 static HOST: OnceLock<Option<Host>> = OnceLock::new();
 
-/// Offline translation may apply replacements without ever creating a GPU.
-pub(crate) fn shadow_od() -> bool {
-    HOST.get()
-        .and_then(Option::as_ref)
-        .is_some_and(|host| host.shadow_od)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HostUse {
     Gameplay,
     ShaderPreparation,
-}
-
-impl HostUse {
-    fn needs_streamline(self, xess_fg: bool) -> bool {
-        self == Self::Gameplay && !xess_fg
-    }
-}
-
-#[test]
-fn only_gameplay_without_xess_fg_loads_streamline() {
-    assert!(HostUse::Gameplay.needs_streamline(false));
-    assert!(!HostUse::Gameplay.needs_streamline(true));
-    assert!(!HostUse::ShaderPreparation.needs_streamline(false));
-    assert!(!HostUse::ShaderPreparation.needs_streamline(true));
 }
 
 /// Offline commands own their process. Select the same device before probing
@@ -2056,13 +2027,6 @@ pub(crate) fn offline_host() -> Option<&'static Host> {
 pub(crate) fn host() -> Option<&'static Host> {
     host_for(HostUse::Gameplay)
 }
-
-/// PCI vendor of the adapter the host device was created on (0 before that).
-pub(crate) fn vendor_id() -> u32 {
-    HOST_VENDOR.load(Ordering::Relaxed)
-}
-
-static HOST_VENDOR: AtomicU32 = AtomicU32::new(0);
 
 fn host_for(usage: HostUse) -> Option<&'static Host> {
     HOST.get_or_init(|| match create(usage) {
@@ -2082,21 +2046,27 @@ fn host_for(usage: HostUse) -> Option<&'static Host> {
 
 // Reject WARP even when a driver reports it without the software flag.
 fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
-    desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
-        && (desc.VendorId, desc.DeviceId) != (0x1414, 0x8c)
+    desc.VendorId == 0x1002
+        && desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 | DXGI_ADAPTER_FLAG_REMOTE.0) as u32 == 0
+        && desc.DedicatedVideoMemory >= (4 << 30)
 }
 
 type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
 
-/// Use the launcher's high-performance ordering. Older DXGI and some
-/// Wine versions only provide EnumAdapters1, in display order. Prefer
-/// dedicated memory there, and keep a usable UMA device as a fallback.
+/// Select the first local discrete AMD adapter that passes every D3D12 check.
 fn select_device(usage: HostUse) -> windows::core::Result<SelectedDevice> {
     // SAFETY: each interface and descriptor is returned by this factory.
     let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))? };
     let preferred = factory.cast::<IDXGIFactory6>().ok();
-    let enumerate = |high: bool| {
-        (0..)
+    let mut adapters = Vec::new();
+    for high in [true, false] {
+        if high && preferred.is_none() {
+            continue;
+        }
+        if !high && preferred.is_some() {
+            break;
+        }
+        adapters = (0..)
             .map_while(|index| unsafe {
                 if let Some(f) = preferred.as_ref().filter(|_| high) {
                     f.EnumAdapterByGpuPreference::<IDXGIAdapter1>(
@@ -2113,85 +2083,38 @@ fn select_device(usage: HostUse) -> windows::core::Result<SelectedDevice> {
                 let desc = unsafe { adapter.GetDesc1() }.ok()?;
                 hardware_adapter(&desc).then_some((adapter, desc))
             })
-            .collect::<Vec<_>>()
-    };
-    let mut adapters = if preferred.is_some() {
-        enumerate(true)
-    } else {
-        Vec::new()
-    };
-    if adapters.is_empty() {
-        adapters = enumerate(false);
-        adapters.sort_by_key(|(_, desc)| std::cmp::Reverse(desc.DedicatedVideoMemory));
+            .collect::<Vec<_>>();
+        if preferred.is_none() {
+            adapters.sort_by_key(|(_, desc)| std::cmp::Reverse(desc.DedicatedVideoMemory));
+        }
     }
-
     let mut last_error = None;
-    let usable = adapters.into_iter().filter_map(|(adapter, desc)| {
-        match checked_device(&adapter, desc.VendorId, usage) {
-            Ok((device, integrated)) => Some(((device, adapter, desc), integrated)),
+    for (adapter, desc) in adapters {
+        match checked_device(&adapter, usage) {
+            Ok(device) => return Ok((device, adapter, desc)),
             Err(error) => {
-                tracing::warn!(vendor = desc.VendorId, device = desc.DeviceId, %error, "host device: skipping unsupported adapter");
+                tracing::warn!(vendor = desc.VendorId, device = desc.DeviceId, %error, "host device: skipping unsupported AMD adapter");
                 last_error = Some(error);
-                None
             }
         }
-    });
-    prefer_discrete(usable).ok_or_else(|| {
-        last_error.unwrap_or_else(|| {
-            windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "no D3D12 hardware adapter")
-        })
-    })
-}
-
-/// Keep the first usable integrated GPU only if no discrete one works.
-/// Stop creating devices as soon as a discrete one passes the checks.
-fn prefer_discrete<T>(usable: impl IntoIterator<Item = (T, bool)>) -> Option<T> {
-    let mut uma = None;
-    for (candidate, integrated) in usable {
-        if !integrated {
-            return Some(candidate);
-        }
-        uma.get_or_insert(candidate);
     }
-    uma
-}
-
-#[test]
-fn hybrid_adapter_selection_prefers_discrete_and_preserves_dxgi_order() {
-    let amd_igpu = (0x1002, true);
-    let nvidia = (0x10de, false);
-    let radeon = (0x1002, false);
-    assert_eq!(prefer_discrete([amd_igpu, nvidia]), Some(0x10de));
-    assert_eq!(prefer_discrete([radeon, nvidia]), Some(0x1002));
-    assert_eq!(prefer_discrete([nvidia, radeon]), Some(0x10de));
-    assert_eq!(prefer_discrete([amd_igpu]), Some(0x1002));
-    assert_eq!(prefer_discrete::<u32>([]), None);
+    Err(last_error.unwrap_or_else(|| {
+        windows::core::Error::new(
+            DXGI_ERROR_UNSUPPORTED,
+            "no discrete AMD Radeon D3D12 adapter (PCI vendor 0x1002, at least 4 GiB dedicated VRAM)",
+        )
+    }))
 }
 
 fn checked_device(
     adapter: &IDXGIAdapter1,
-    vendor: u32,
-    usage: HostUse,
-) -> windows::core::Result<(ID3D12Device, bool)> {
-    if vendor == 0x10de {
-        // NVIDIA's interposers and profile must be ready before its device.
-        static PREPARE: std::sync::Once = std::sync::Once::new();
-        PREPARE.call_once(|| {
-            if usage == HostUse::Gameplay {
-                crate::streamline::load_mfg_unlocker();
-                crate::streamline::load_dlss_int8();
-            }
-            #[cfg(feature = "aftermath")]
-            crate::aftermath::enable();
-            crate::nvprofile::apply();
-        });
-    }
-    // SAFETY: a hardware adapter and feature buffers of the indicated sizes.
+    _usage: HostUse,
+) -> windows::core::Result<ID3D12Device> {
+    // SAFETY: a hardware AMD adapter and feature buffers of the indicated sizes.
     unsafe {
         let mut device: Option<ID3D12Device> = None;
         D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
         let device = device.ok_or_else(windows::core::Error::empty)?;
-        HOST_VENDOR.store(vendor, Ordering::Relaxed);
         let mut sm = D3D12_FEATURE_DATA_SHADER_MODEL {
             HighestShaderModel: D3D_SHADER_MODEL_6_6,
         };
@@ -2208,15 +2131,18 @@ fn checked_device(
         }
         enhanced_barriers(&device)?;
         let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
-        let integrated = device
-            .CheckFeatureSupport(
-                D3D12_FEATURE_ARCHITECTURE1,
-                (&raw mut arch).cast(),
-                size_of_val(&arch) as u32,
-            )
-            .is_ok()
-            && arch.UMA.as_bool();
-        Ok((device, integrated))
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_ARCHITECTURE1,
+            (&raw mut arch).cast(),
+            size_of_val(&arch) as u32,
+        )?;
+        if arch.UMA.as_bool() {
+            return Err(windows::core::Error::new(
+                DXGI_ERROR_UNSUPPORTED,
+                "integrated/UMA GPUs are not supported; select a discrete AMD Radeon adapter",
+            ));
+        }
+        Ok(device)
     }
 }
 
@@ -2250,8 +2176,7 @@ pub(crate) fn amd_test_device() -> windows::core::Result<ID3D12Device> {
                 desc.SharedSystemMemory >> 20,
                 desc.AdapterLuid
             );
-            let (device, integrated) =
-                checked_device(&adapter, desc.VendorId, HostUse::ShaderPreparation)?;
+            let device = checked_device(&adapter, HostUse::ShaderPreparation)?;
             assert_eq!(device.GetAdapterLuid(), desc.AdapterLuid);
             let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
             let mut rt = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
@@ -2271,7 +2196,7 @@ pub(crate) fn amd_test_device() -> windows::core::Result<ID3D12Device> {
                 (&raw mut mesh).cast(),
                 size_of_val(&mesh) as u32,
             )?;
-            assert_eq!(integrated, arch.UMA.as_bool());
+            assert!(!arch.UMA.as_bool());
             eprintln!(
                 "Passed FL 12.0, SM 6.6, enhanced barriers, Device10 and CommandList7 checks; \
                  UMA={integrated}, cache-coherent UMA={}, DXR tier={}.{}, mesh shaders={}",
@@ -2290,19 +2215,22 @@ pub(crate) fn amd_test_device() -> windows::core::Result<ID3D12Device> {
 }
 
 #[test]
-fn adapter_filter_rejects_software_and_accepts_both_hardware_vendors() {
+fn adapter_filter_accepts_only_local_discrete_amd() {
     let mut desc = DXGI_ADAPTER_DESC1 {
         VendorId: 0x1002,
+        DedicatedVideoMemory: 16 << 30,
         ..Default::default()
     };
     assert!(hardware_adapter(&desc));
     desc.VendorId = 0x10de;
-    assert!(hardware_adapter(&desc));
-    desc.Flags = DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32;
     assert!(!hardware_adapter(&desc));
-    desc.Flags = 0;
-    desc.VendorId = 0x1414;
-    desc.DeviceId = 0x8c;
+    desc.VendorId = 0x8086;
+    assert!(!hardware_adapter(&desc));
+    desc.VendorId = 0x1002;
+    desc.DedicatedVideoMemory = 2 << 30;
+    assert!(!hardware_adapter(&desc));
+    desc.DedicatedVideoMemory = 16 << 30;
+    desc.Flags = DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32;
     assert!(!hardware_adapter(&desc));
 }
 
@@ -2369,14 +2297,12 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         }
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
-        let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
         let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
         let rdna4 = amd && larp_shader::emit::rdna4_device(desc.DeviceId);
         // Set these before any worker, heap probe, or translation cache key
         // is made (vodka-rdna 830c64b, 48f5910). The console DXGI shim
         // always reports AMD and is not the host's adapter.
-        larp_shader::emit::set_host_nvidia(nvidia);
         larp_shader::emit::set_host_amd(amd);
         larp_shader::emit::set_host_rdna2(rdna2);
         larp_shader::emit::set_host_rdna4(rdna4);
@@ -2386,13 +2312,6 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         }
         let description = String::from_utf16_lossy(&desc.Description);
         let name = description.trim_end_matches('\0');
-        let shadow_od =
-            crate::shader_replace::needs_shadow_od(desc.VendorId, on_wine(), name, || {
-                selected
-                    .CheckInterfaceSupport(&IDXGIDevice::IID)
-                    .ok()
-                    .map(|v| v as u64)
-            });
         tracing::info!(
             name,
             vendor = format_args!("{:#06x}", desc.VendorId),
@@ -2402,20 +2321,13 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
             rdna4,
             "host device: selected hardware adapter"
         );
-        if nvidia {
-            if usage.needs_streamline(crate::xefg::on()) {
-                crate::streamline::init(&device);
-            }
-            #[cfg(feature = "aftermath")]
-            crate::aftermath::initialize(&device);
-        }
         // The runtime's background work (the driver compiling shaders again
         // on the "D3D Background Thread"s, for minutes after pipelines were
         // made or loaded) is left as it is: while those threads ran, the
         // same shot took 1,000-1,200 ms a frame, and 830-950 ms from the
         // moment they stopped (one run), but whether
         // the card is slower with the shaders it then keeps is not known.
-        // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
+        // the widest wave the GPU runs: 32-lane hosts get console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32
         let shader_features = larp_shader::emit::rdna4::probe(&device);
         larp_shader::emit::set_host_max_wave(shader_features.wave_max);
@@ -2471,12 +2383,6 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         let event = CreateEventW(None, false, false, None)?;
         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let dsv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-        if nvidia && larp_shader::emit::host_float_bits() != 0 {
-            tracing::info!(
-                bits = larp_shader::emit::host_float_bits(),
-                "NVIDIA float forms enabled (LARP_HOST_FLOAT: FMax/FMin, med3 clamp, legacy_mul)"
-            );
-        }
         if amd {
             tracing::info!(
                 rdna2,
@@ -2531,7 +2437,6 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
             messages,
             presenter: Mutex::new(None),
             adapter,
-            shadow_od,
         })
     }
 }
@@ -3486,25 +3391,11 @@ pub(crate) fn heap_kind(resource: &ID3D12Resource) -> String {
     }
 }
 
-/// Whether host objects are named: with device-removed data on, whose
-/// report names the allocations a page fault hit; with NVIDIA's Aftermath
-/// on (`crate::aftermath`, a build with the `aftermath` feature), whose dump names the resource a faulting
-/// address lay in, alive or destroyed; or with `LARP_NAME_OBJECTS` set
-/// (in every build), for a report taken outside the program: the same dump
-/// through Nsight's crash-dump monitor (under vkd3d-proton the names reach
-/// the driver only with `debug_utils` in `VKD3D_CONFIG`).
-/// `crate::aftermath::wanted`, in a build with the `aftermath` feature.
-fn aftermath_wanted() -> bool {
-    #[cfg(feature = "aftermath")]
-    return crate::aftermath::wanted();
-    #[cfg(not(feature = "aftermath"))]
-    false
-}
-
+/// Whether host objects are named for DRED or an external crash report.
 pub(crate) fn names_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        dred_hw_on() || aftermath_wanted() || std::env::var_os("LARP_NAME_OBJECTS").is_some()
+        dred_hw_on() || std::env::var_os("LARP_NAME_OBJECTS").is_some()
     })
 }
 
@@ -4623,8 +4514,8 @@ struct Deferred {
     /// Host copies whose card buffer is the layer's that the list's commands
     /// read or write, each once, by pointer ([`HostList::hold_copy`]).
     copies_held: FastMap<usize, std::sync::Arc<crate::shadow::Shadow>>,
-    /// What else the list's commands need alive until it has run: a DLSS
-    /// feature it evaluated (`crate::dlss`).
+    /// What else the list's commands need alive until it has run: an AMD
+    /// FidelityFX feature it evaluated (`crate::upscaler`).
     held: Vec<Box<dyn std::any::Any + Send>>,
     /// Buffer ranges refreshed since the last title copy (host copy,
     /// address, bytes): refreshing them again would find the same bytes.
@@ -11987,7 +11878,7 @@ impl Host {
     }
 
     /// Runs `list`, a closed list of frame generation's
-    /// (`crate::dlssfg`), on the graphics queue, behind everything sent to
+    /// (`crate::framegen`), on the graphics queue, behind everything sent to
     /// it so far, and signals `fence` with `value` behind it. The list
     /// reads the texture the title presents and textures of the caller's
     /// own, and writes those and the swap chain's buffer: nothing a flight
@@ -16573,14 +16464,6 @@ fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 
 const BUFFERS: u32 = 2;
 
-fn buffers() -> u32 {
-    if !crate::xefg::on() && crate::streamline::active() {
-        crate::streamline::buffers()
-    } else {
-        BUFFERS
-    }
-}
-
 /// Matches DXGI's present queue to the explicit frame fence gate. When the
 /// gate is off, retain DXGI's default latency for older GPUs and diagnostics.
 fn apply_frame_latency(swap_chain: &IDXGISwapChain3) {
@@ -16640,24 +16523,9 @@ pub(crate) fn vsync_requested() -> bool {
 }
 
 /// Resolved `(sync_interval, flags)` for `IDXGISwapChain::Present`.
-/// When `LARP_VSYNC=1`, uses `Present(1, 0)` on plain/FSR/XeSS paths and on
-/// Streamline DLSS-G when `is_vsync_support_available` is supported (falling
-/// back to `Present(0, 0)` if Streamline explicitly reports VSync unsupported).
+/// When `LARP_VSYNC=1`, uses `Present(1, 0)` on plain and FSR paths.
 pub(crate) fn present_params() -> (u32, DXGI_PRESENT) {
     if vsync_requested() {
-        if crate::streamline::active()
-            && crate::dlssfg::dlss_wanted()
-            && crate::streamline::dlssg_vsync_supported() == Some(false)
-        {
-            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !SAID.swap(true, Ordering::Relaxed) {
-                tracing::warn!(
-                    "VSync: Streamline reports DLSS-G VSync unavailable on this driver/display \
-                     (is_vsync_support_available=false); falling back to sync_interval=0 without tearing"
-                );
-            }
-            return (0, DXGI_PRESENT(0));
-        }
         return (1, DXGI_PRESENT(0));
     }
     (0, present_flags())
@@ -16933,12 +16801,11 @@ impl Meter {
                 tracing::warn!(
                     dt_ms = format_args!("{:.1}", f64::from(dt_us) / 1e3),
                     present_ms = format_args!("{:.1}", h_us[HITCH_PRESENT] as f64 / 1e3),
-                    dlssfg_ms = format_args!("{:.1}", h_us[HITCH_DLSSFG] as f64 / 1e3),
+                    framegen_ms = format_args!("{:.1}", h_us[HITCH_FRAMEGEN] as f64 / 1e3),
                     prep_ms = format_args!("{:.1}", h_us[HITCH_PREP] as f64 / 1e3),
                     pre_prep_ms = format_args!("{:.1}", h_us[HITCH_PRE_PREP] as f64 / 1e3),
                     gpu_wait_ms = format_args!("{:.1}", h_us[HITCH_GPU_WAIT] as f64 / 1e3),
                     thin_wait_ms = format_args!("{:.1}", h_us[HITCH_THIN_WAIT] as f64 / 1e3),
-                    reflex_ms = format_args!("{:.1}", h_us[HITCH_REFLEX] as f64 / 1e3),
                     frame_wait_ms = format_args!("{:.1}", h_us[HITCH_FRAME_WAIT] as f64 / 1e3),
                     heapfeed_ms = format_args!("{:.1}", h_us[HITCH_HEAPFEED] as f64 / 1e3),
                     pso_wait_ms = format_args!("{:.1}", h_us[HITCH_PSO_WAIT] as f64 / 1e3),
@@ -17171,7 +17038,6 @@ impl Meter {
             self.logged = std::time::Instant::now();
             self.intervals_line();
             crate::submitahead::line(frames);
-            crate::reflex::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
@@ -17438,12 +17304,11 @@ impl Host {
             // Advance the target-view epoch strictly before `ResizeBuffers`
             // releases the old back buffers (`self.presenter` is locked).
             invalidate_target_views();
-            crate::dlssfg::before_resize();
-            crate::framewarp::before_resize();
+            crate::framegen::before_resize();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
-                    .ResizeBuffers(buffers(), width, height, format, swap_chain_flags())
+                    .ResizeBuffers(BUFFERS, width, height, format, swap_chain_flags())
             };
             match resized {
                 Ok(()) => {
@@ -17481,11 +17346,9 @@ impl Host {
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
-        let laid: Vec<crate::dlssfg::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
-        let xefg = crate::xefg::presents();
-        let dlssfg_t0 = std::time::Instant::now();
-        let dlssfg_presented = !xefg
-            && crate::dlssfg::present(
+        let laid: Vec<crate::framegen::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
+        let framegen_t0 = std::time::Instant::now();
+        let framegen_presented = crate::framegen::present(
                 self,
                 &p.swap_chain,
                 shown,
@@ -17495,8 +17358,8 @@ impl Host {
                 format,
                 read_now,
             );
-        note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
-        if dlssfg_presented {
+        note_hitch_us(HITCH_FRAMEGEN, framegen_t0.elapsed().as_micros() as u64);
+        if framegen_presented {
             p.meter.frame(p.hwnd);
             return Some(false);
         }
@@ -17557,49 +17420,7 @@ impl Host {
                 *state = next;
             };
             to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
-            // Experimental native Frame Warp: runs strictly on the HUDless 3D
-            // scene before `planes::record` and `overlay::record` composite the
-            // HUD/UI unwarped on top.
-            let sl_warped = crate::dlssfg::take_streamline_warped();
-            let direct_warped = if sl_warped.is_none() && !xefg && crate::framewarp::active() {
-                crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
-                    let res = crate::framewarp::record_warp(
-                        self,
-                        list,
-                        texture,
-                        D3D12_RESOURCE_STATE_COPY_SOURCE,
-                        size,
-                        format,
-                        &fw_in,
-                        false,
-                    );
-                    copy.hold(Box::new(fw_in.depth));
-                    res
-                })
-            } else {
-                None
-            };
-            let copy_src = sl_warped
-                .as_ref()
-                .or(direct_warped.as_ref())
-                .unwrap_or(texture);
-            list.CopyResource(&back, copy_src);
-            if let Some(ref w) = sl_warped {
-                copy.hold(Box::new(w.clone()));
-            }
-            if let Some(ref w) = direct_warped {
-                copy.hold(Box::new(w.clone()));
-            }
-            if xefg
-                && let Some(inputs) = crate::xefg::tag(
-                    list,
-                    texture,
-                    D3D12_RESOURCE_STATE_COPY_SOURCE,
-                    [width, height],
-                )
-            {
-                copy.hold(Box::new(inputs));
-            }
+            list.CopyResource(&back, texture);
             if drawn {
                 to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                 for plane in &over {
@@ -17674,16 +17495,10 @@ impl Host {
             {
                 let _zone = larp_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
-                if xefg {
-                    crate::xefg::before_present();
-                }
                 let (sync_interval, flags) = present_params();
                 let present_t0 = std::time::Instant::now();
                 presented(p.swap_chain.Present(sync_interval, flags));
                 note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
-                if xefg {
-                    crate::xefg::after_present();
-                }
                 if flown != 0 {
                     crate::frame::present_sent(flown);
                     present_ahead(flown, air, called.elapsed());
@@ -17695,17 +17510,6 @@ impl Host {
             #[cfg(not(feature = "diagnostics"))]
             Some(false)
         }
-    }
-
-    /// Graphics queue timestamp frequency in Hz for GPU timing passes (`framewarp`).
-    pub(crate) fn graphics_timestamp_frequency(&self) -> Option<u64> {
-        // SAFETY: live graphics command queue.
-        unsafe {
-            self.queues[crate::queues::GRAPHICS]
-                .GetTimestampFrequency()
-                .ok()
-        }
-        .filter(|&f| f > 0)
     }
 
     fn presenter(
@@ -17721,14 +17525,7 @@ impl Host {
         self.log_video_memory("right before the swap chain is made");
         // SAFETY: plain object creation for our window.
         unsafe {
-            let mut factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-            // Intel's XeSS frame generation swap chain when requested (`LARP_XESS_FG=2..4`);
-            // otherwise Streamline's factory proxy, else our plain swap chain.
-            if !crate::xefg::on()
-                && let Some(proxy) = crate::streamline::upgrade_factory(&factory)
-            {
-                factory = proxy;
-            }
+            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
             // Presents that the screen's refresh does not hold, where the
             // system has them ([`TEARING`]).
             let mut tearing = windows::core::BOOL(0);
@@ -17778,30 +17575,20 @@ impl Host {
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: buffers(),
+                BufferCount: BUFFERS,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
-            let swap_chain = if let Some(intel) = crate::xefg::swap_chain(
-                &factory,
-                &self.device,
-                &self.queues[crate::queues::GRAPHICS],
-                hwnd,
-                &desc,
-            ) {
-                intel
-            } else {
-                factory
-                    .CreateSwapChainForHwnd(
-                        &self.queues[crate::queues::GRAPHICS],
-                        hwnd,
-                        &desc,
-                        None,
-                        None,
-                    )?
-                    .cast::<IDXGISwapChain3>()?
-            };
+            let swap_chain = factory
+                .CreateSwapChainForHwnd(
+                    &self.queues[crate::queues::GRAPHICS],
+                    hwnd,
+                    &desc,
+                    None,
+                    None,
+                )?
+                .cast::<IDXGISwapChain3>()?;
             apply_frame_latency(&swap_chain);
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
@@ -17981,9 +17768,8 @@ pub fn on_window_gone(end: fn()) {
 /// (issue #96: a session change, a close that reached the title's own
 /// procedure): the run ends rather than going on as a headless process.
 /// Not through `std::process::exit`, whose DLL teardown runs while
-/// Streamline's frame generation threads still use what it tears down
-/// (issue #267: an access violation in nvngx_dlssg after the window
-/// closed): the runtime's ending ([`on_window_gone`]) suspends the title
+/// FidelityFX frame-generation threads still use what it tears down
+/// (an access violation after the window closed): the runtime's ending ([`on_window_gone`]) suspends the title
 /// and terminates the process; with none set, the pipeline cache is saved
 /// and the process terminated here. Once; returns at once, and the presents
 /// meanwhile show nothing.

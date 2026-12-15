@@ -1,4 +1,13 @@
 export default {
+  "Turn on Frame Generation above to choose Auto or FSR.": "Turn on Frame Generation above to choose FSR or XeSS.",
+  "FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.": "FSR FG produces 1 interpolated frame (2×). Higher backend targets are shown but never faked.",
+  "Choose Auto or FSR to adjust this.": "Wybierz FSR lub Auto, aby dostosować to ustawienie.",
+  "Detect your old installation, remove retired vendor settings, and keep a timestamped backup of everything replaced.": "Wykryj starą instalację, dostosuj niezgodne ustawienia NVIDIA na Radeonie i zachowaj datowaną kopię wszystkich zastępowanych plików.",
+  "AMD FSR Frame Generation runs at 2×.": "FSR Frame Generation obsługuje tylko tryb 2×.",
+  "Auto uses AMD FSR 3.1 on this Radeon GPU. FSR 4 ML requires RDNA 4; other requests fall back to FSR 3.1.": "Auto pozwala FidelityFX wybrać wariant dla tego GPU: FSR 4 na RDNA 4 lub FSR 3.1 na RDNA 3. Jawne żądanie FSR 4 poza RDNA 4 przełącza się na FSR 3.1.",
+  "AMD-only runtime": "Technologie AMD — Restore FSR Auto",
+  "FidelityFX recovery": "Technologie AMD — Restore FSR Auto",
+  "If a provider fails to load, restore FSR Auto and verify the three signed AMD FidelityFX DLLs on the Runtimes page. No NVIDIA or Intel runtime is loaded.": "Restore FSR Auto — Komponenty · AMD FidelityFX",
   // RAZKA — rebrand
   "Set up RAZKA": "Skonfiguruj RAZKA",
   "RAZKA version": "Wersja RAZKA",

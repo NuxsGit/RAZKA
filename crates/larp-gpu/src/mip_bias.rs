@@ -2,12 +2,10 @@
 //! makes (`CreateSampler` and `CreateSamplerX`), off by default. Unset or
 //! empty: the title's own bias, the descriptor untouched.
 //!
-//! - `auto`: NVIDIA's advice for DLSS (Programming Guide 3.5, `DlssMipLevelBias
-//!   = NativeBias + log2(render width / display width) - 1.0`): the title's
-//!   bias plus `log2(ratio) - 1`, only while an upscaler (DLSS/FSR) is active
-//!   (else nothing). At 720 to 1080, 1440, 2160: -1.585, -2.0, -2.585.
-//! - `auto-soft`: `log2(ratio)` only (the guide's bound when `auto` flickers;
-//!   Intel's XeSS / AMD FSR formula): -0.585, -1.0, -1.585.
+//! - `auto`: AMD FidelityFX's render-scale bias, the title's bias plus
+//!   `log2(render width / display width)`, only while FSR is active (else
+//!   nothing). At 720 to 1080, 1440, 2160: -0.585, -1.0, -1.585.
+//! - `auto-soft`: legacy alias of `auto`.
 //! - a number (`-1.5`, `0.5`): that offset.
 //!
 //! The offset is added to the title's incoming `desc.MipLODBias` (so it stacks
@@ -19,7 +17,7 @@
 //! magnification, not anisotropic).
 //!
 //! Timing: `auto` and `auto-soft` read the active render/display ratio at the
-//! moment `host::make` builds the sampler (`dlss::resetting` / `dlss::dispatch`
+//! moment `host::make` builds the sampler (`upscaler::resetting` / `upscaler::dispatch`
 //! populate the ratio). Samplers created before the first upscaler reset or
 //! dispatch receive offset `0.0` until recreated; static samplers in root
 //! signatures are not touched. One INFO line logs the mode; once, after 30 s
@@ -41,7 +39,7 @@ const SUMMARY_AFTER: Duration = Duration::from_secs(30);
 /// The most an offset can be (the D3D12 range's size).
 const MAX_OFFSET: f32 = 16.0;
 
-/// The scene's width over the display's width while DLSS/FSR is active, as f32
+/// The scene's width over the display's width while AMD FSR is active, as f32
 /// bits (`0`: upscaler off or unknown). Updated by `crate::dlss` via [`set_scale`].
 static RENDER_RATIO: AtomicU32 = AtomicU32::new(0);
 /// Set once the one-time histogram summary has been logged so steady-state
@@ -95,8 +93,8 @@ fn render_ratio() -> Option<f32> {
 fn describe(mode: Mode) -> String {
     match mode {
         Mode::Off => "off, the title's own bias".into(),
-        Mode::Auto => "auto, log2(render/display) - 1 with upscaler on, else 0".into(),
-        Mode::AutoSoft => "auto-soft, log2(render/display) with upscaler on, else 0".into(),
+        Mode::Auto => "auto, AMD FSR log2(render/display) with upscaler on, else 0".into(),
+        Mode::AutoSoft => "auto-soft (legacy alias), AMD FSR log2(render/display) with upscaler on, else 0".into(),
         Mode::Offset(v) => format!("offset {v:+.3}"),
     }
 }
@@ -107,8 +105,7 @@ pub(crate) fn offset(mode: Mode, ratio: Option<f32>) -> f32 {
     let log = |ratio: Option<f32>| ratio.filter(|r| r.is_finite() && *r > 0.0).map(f32::log2);
     let v = match mode {
         Mode::Off => 0.0,
-        Mode::Auto => log(ratio).map_or(0.0, |l| l - 1.0),
-        Mode::AutoSoft => log(ratio).unwrap_or(0.0),
+        Mode::Auto | Mode::AutoSoft => log(ratio).unwrap_or(0.0),
         Mode::Offset(v) => v,
     };
     if v.is_finite() {
@@ -285,9 +282,9 @@ mod tests {
     fn the_offsets_follow_the_guide() {
         let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
         let r = |render: f32, display: f32| Some(render / display);
-        assert!(close(offset(Mode::Auto, r(720.0, 1080.0)), -1.585));
-        assert!(close(offset(Mode::Auto, r(720.0, 1440.0)), -2.0));
-        assert!(close(offset(Mode::Auto, r(720.0, 2160.0)), -2.585));
+        assert!(close(offset(Mode::Auto, r(720.0, 1080.0)), -0.585));
+        assert!(close(offset(Mode::Auto, r(720.0, 1440.0)), -1.0));
+        assert!(close(offset(Mode::Auto, r(720.0, 2160.0)), -1.585));
         assert!(close(offset(Mode::AutoSoft, r(720.0, 1080.0)), -0.585));
         assert!(close(offset(Mode::AutoSoft, r(720.0, 1440.0)), -1.0));
         assert!(close(offset(Mode::AutoSoft, r(720.0, 2160.0)), -1.585));

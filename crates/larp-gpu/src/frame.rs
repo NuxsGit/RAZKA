@@ -242,7 +242,7 @@ pub(crate) fn frames_ahead() -> u32 {
     if ahead == 0 || !crate::host::late() {
         return 0;
     }
-    if crate::dlssfg::running().is_some() || crate::xefg::presents() {
+    if crate::framegen::running().is_some() {
         return 0;
     }
     ahead
@@ -412,7 +412,6 @@ pub(crate) extern "system" fn wait(
         crate::host::tick();
         crate::cardmem::pressure_tick(frame);
         crate::stall::start();
-        crate::reflex::submit_begin();
         if !token.is_null() {
             // SAFETY: checked non-null; the title passes its token.
             unsafe { token.write(frame) };

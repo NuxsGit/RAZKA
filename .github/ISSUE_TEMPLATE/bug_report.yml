@@ -65,7 +65,7 @@ body:
     id: settings
     attributes:
       label: Resolution, upscaler and frame generation
-      placeholder: 1920x1080, DLSS Quality, Frame Gen off
+      placeholder: 1920x1080, FSR Quality, Frame Gen 2x
     validations:
       required: true
 

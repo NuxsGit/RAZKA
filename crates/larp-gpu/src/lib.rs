@@ -15,8 +15,6 @@
 //! share, [`console`] which console model the title sees. Planned:
 //! `present` (swap chain).
 
-#[cfg(feature = "aftermath")]
-mod aftermath;
 mod allocators;
 mod askwhy;
 mod barriers;
@@ -33,11 +31,10 @@ pub mod copyback;
 mod copystat;
 mod cullfirst;
 mod detile_gpu;
-pub mod dlss;
-pub mod dlssfg;
+pub mod upscaler;
+pub mod framegen;
 pub mod ffx;
 pub mod framewaits;
-pub mod framewarp;
 pub mod fsr;
 mod fsrfg;
 mod gpuupload;
@@ -48,7 +45,6 @@ mod made;
 pub(crate) mod mip_bias;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
-pub mod nvprofile;
 mod ownedslab;
 pub mod pager;
 /// What ends the host's render passes, counted.
@@ -60,7 +56,6 @@ pub mod pieces;
 mod pix;
 mod poolheap;
 mod refill;
-pub mod rr;
 /// Diagnostics: what each host descriptor shows, and those that show a destroyed object.
 mod shows;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
@@ -72,8 +67,6 @@ mod submitzones;
 #[cfg(feature = "diagnostics")]
 pub mod tableslots;
 mod texheap;
-pub mod xefg;
-pub mod xess;
 /// The diagnostics build's counting allocator, for the binary to wrap its
 /// own in.
 #[cfg(feature = "diagnostics")]
@@ -110,7 +103,6 @@ mod primitive;
 pub mod query;
 pub mod queue;
 mod queues;
-pub mod reflex;
 pub mod regions;
 mod renderopt;
 mod residency;
@@ -130,7 +122,6 @@ mod skinstat;
 mod staging;
 mod stall;
 pub mod streamed;
-pub mod streamline;
 pub mod tablefill;
 pub mod texevents;
 #[cfg(feature = "diagnostics")]

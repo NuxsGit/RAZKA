@@ -65,13 +65,11 @@ try {
     $list = 'const RETIRED: &[&str] = &['
     Set-FixtureFile $rust ($list + " // ignored`n" + '"aaaaaaaaaaaaaaaa.pixel",];')
     $shadow = '191ecaed66eea3b1.compute'
-    $odName = "shader-replace/nvidia-od/$shadow.dxil"
     foreach ($shader in 'aaaaaaaaaaaaaaaa.pixel', 'bbbbbbbbbbbbbbbb.compute', $shadow) {
         Set-FixtureFile "shaders/replace/$shader.hlsl" 'fixture'
         Set-FixtureFile "target/shader-replace/$shader.dxil" ('0' * 32)
     }
-    Set-FixtureFile "target/$odName" ('2' * 32)
-    Set-FixtureFile 'target/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil' 'unrelated'
+    Set-FixtureFile 'target/shader-replace/nvidia-od/191ecaed66eea3b1.compute.dxil' 'retired sidecar must not ship'
     $id = 'VODKA-BUILD-ID:aaaaaaaaaaaa-20260101000000;'
     Set-FixtureFile 'target/x86_64-pc-windows-msvc/release/vodka.exe' $id
     Set-FixtureFile 'target/launcher/release/larp-launcher.exe' $id
@@ -155,31 +153,16 @@ try {
         $scripts = @($archive.Entries.FullName -like 'linux/*')
         if (Compare-Object $linux $scripts) { throw "Unexpected Linux files: $scripts" }
         $shaders = @($archive.Entries.FullName -like 'shader-replace/*')
-        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil", $odName)
+        $expected = @('shader-replace/bbbbbbbbbbbbbbbb.compute.dxil', "shader-replace/$shadow.dxil")
         if (Compare-Object $expected $shaders) {
             throw "Unexpected packaged shaders: $shaders"
         }
-        $reader = [IO.StreamReader]::new($archive.GetEntry($odName).Open())
-        try {
-            if ($reader.ReadToEnd() -ne ('2' * 32)) { throw 'Wrong Blackwell shader in ZIP.' }
-        } finally { $reader.Dispose() }
     } finally { $archive.Dispose() }
 
-    $odPath = Join-Path $fixture "target/$odName"
-    Remove-Item -LiteralPath $odPath
-    Assert-PackageFailure 'Missing shader output .*nvidia-od'
-    Set-FixtureFile "target/$odName" 'short'
-    Assert-PackageFailure 'nvidia-od.*incomplete or stale'
-    Set-FixtureFile "target/$odName" ('0' * 32)
-    Assert-PackageFailure 'identical to the optimized shader'
-    Set-FixtureFile "target/$odName" ('2' * 32)
-    [IO.File]::SetLastWriteTimeUtc($odPath, [DateTime]::UtcNow.AddDays(-1))
-    Assert-PackageFailure 'nvidia-od.*incomplete or stale'
-    Set-FixtureFile "target/$odName" ('2' * 32)
-    $extra = 'dist/vodka-win64/shader-replace/nvidia-od/bbbbbbbbbbbbbbbb.compute.dxil'
-    Set-FixtureFile $extra 'user file'
-    Assert-PackageFailure 'Move .*nvidia-od.*bbbbbbbbbbbbbbbb'
-    Remove-Item -LiteralPath (Join-Path $fixture $extra)
+    $retired = 'dist/vodka-win64/shader-replace/nvidia-od/191ecaed66eea3b1.compute.dxil'
+    Set-FixtureFile $retired 'retired sidecar'
+    Assert-PackageFailure 'Move .*nvidia-od'
+    Remove-Item -LiteralPath (Join-Path $fixture 'dist/vodka-win64/shader-replace/nvidia-od') -Recurse
     & $packager -TargetDir $target -SkipBuild -SkipInstaller
 
     Set-FixtureFile $lock ("[[package]]`n$package" -replace '1\.2\.3', '1.2.4')
@@ -202,7 +185,6 @@ try {
     Assert-PackageFailure '\?\? shaders/replace/local\.hlsli'
     Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.dxil' ('1' * 32)
     Set-FixtureFile "target/shader-replace/$shadow.dxil" ('0' * 32)
-    Set-FixtureFile "target/$odName" ('2' * 32)
     & $packager -TargetDir $target -SkipBuild -SkipInstaller -AllowDirty
     Write-Host 'Release packaging checks passed.'
 } finally {

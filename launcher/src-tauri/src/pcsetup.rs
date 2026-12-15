@@ -1,5 +1,5 @@
 //! PC Setup: checks of the PC that the usual crashes and slowdowns come from
-//! (pagefile, NVIDIA shader heap profile, GPU choice, hardware scheduling,
+//! (pagefile, AMD driver and GPU choice, hardware scheduling,
 //! driver, game files, remappers and overlays, RAM and disk), each with its
 //! fix where one can be applied from here, and the import of saves from a
 //! LarpCity install.
@@ -137,8 +137,8 @@ struct Facts {
     gpu: String,
     vendor: u32,
     vram_gb: f64,
-    /// NVIDIA's driver version (e.g. 572.16), from the user-mode driver version.
-    nvidia_driver: Option<(u32, u32)>,
+    /// AMD's Windows user-mode driver version `a.b.c.d`.
+    amd_driver: Option<[u32; 4]>,
     /// Hardware (non-software) adapters.
     adapters: usize,
     ram_gb: f64,
@@ -178,14 +178,18 @@ fn facts() -> Facts {
                 .filter(|(_, d)| d.DedicatedVideoMemory > 0 || matches!(d.VendorId, 0x10de | 0x1002 | 0x8086))
                 .collect();
             facts.adapters = hardware.len();
-            if let Some((adapter, desc)) = hardware.first() {
+            let selected = hardware
+                .iter()
+                .position(|(_, desc)| desc.VendorId == 0x1002)
+                .unwrap_or(0);
+            if let Some((adapter, desc)) = hardware.get(selected) {
                 facts.gpu = String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').to_owned();
                 facts.vendor = desc.VendorId;
                 facts.vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64;
-                if desc.VendorId == 0x10de {
-                    if let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID) {
-                        facts.nvidia_driver = Some(nvidia_version(umd as u64));
-                    }
+                if desc.VendorId == 0x1002
+                    && let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID)
+                {
+                    facts.amd_driver = Some(umd_version(umd as u64));
                 }
             }
         }
@@ -202,17 +206,15 @@ fn facts() -> Facts {
     Facts::default()
 }
 
-/// NVIDIA's version from the user-mode driver version `a.b.c.d` (e.g.
-/// 32.0.15.7216 → 572.16): the last digit of `c` and the four of `d`.
-fn nvidia_version(umd: u64) -> (u32, u32) {
-    let c = ((umd >> 16) & 0xffff) as u32;
-    let d = (umd & 0xffff) as u32;
-    let joined = (c % 10) * 10000 + d;
-    (joined / 100, joined % 100)
+/// DXGI packs the user-mode driver version as four little-endian 16-bit parts.
+fn umd_version(umd: u64) -> [u32; 4] {
+    [
+        (umd >> 48) as u32 & 0xffff,
+        (umd >> 32) as u32 & 0xffff,
+        (umd >> 16) as u32 & 0xffff,
+        umd as u32 & 0xffff,
+    ]
 }
-
-/// The oldest NVIDIA driver the Setup tab is happy with.
-const MIN_NVIDIA_DRIVER: (u32, u32) = (572, 16);
 
 // ---------------------------------------------------------------------------
 // Checks
@@ -363,30 +365,37 @@ fn check_pagefile(facts: &Facts) -> Check {
 fn check_gpu(facts: &Facts) -> Check {
     let title = "Graphics card";
     if facts.gpu.is_empty() {
-        return Check::new("gpu", title, Status::Info, "Could not be read.");
+        return Check::new("gpu", title, Status::Bad, "No hardware GPU was detected. RAZKA requires an AMD Radeon GPU.");
     }
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
-    match facts.vendor {
-        0x10de => Check::new("gpu", title, Status::Ok, vram),
-        0x1002 => Check::new("gpu", title, Status::Ok, format!("{vram} · AMD Radeon")),
-        _ => Check::new("gpu", title, Status::Warn, vram),
+    if facts.vendor != 0x1002 {
+        Check::new("gpu", title, Status::Bad, format!("Unsupported GPU: {vram}. RAZKA requires an AMD Radeon GPU."))
+    } else if facts.vram_gb < 4.0 {
+        Check::new("gpu", title, Status::Bad, format!("{vram} · at least 4 GB of dedicated VRAM is required."))
+    } else {
+        Check::new("gpu", title, Status::Ok, format!("{vram} · AMD Radeon"))
     }
 }
 
 fn check_driver(facts: &Facts) -> Option<Check> {
-    let (major, minor) = facts.nvidia_driver?;
-    let title = "NVIDIA driver";
-    let detail = format!("Version {major}.{minor:02}.");
-    Some(if (major, minor) >= MIN_NVIDIA_DRIVER {
-        Check::new("driver", title, Status::Ok, detail)
-    } else {
-        Check::new(
+    if facts.vendor != 0x1002 {
+        return None;
+    }
+    let title = "AMD Radeon driver";
+    Some(match facts.amd_driver {
+        Some([a, b, c, d]) => Check::new(
+            "driver",
+            title,
+            Status::Info,
+            format!("Windows driver version {a}.{b}.{c}.{d}. Keep AMD Software: Adrenalin Edition current for FidelityFX and RDNA support."),
+        ),
+        None => Check::new(
             "driver",
             title,
             Status::Warn,
-            format!("{detail} Older than {}.{:02}: update for DLSS 4 / Frame Generation and fewer driver resets.", MIN_NVIDIA_DRIVER.0, MIN_NVIDIA_DRIVER.1),
+            "Could not read the AMD driver version. Install the current AMD Software: Adrenalin Edition release.",
         )
-        .fix("Get the latest driver", false, false)
+        .fix("Get the latest driver", false, false),
     })
 }
 
@@ -404,20 +413,6 @@ fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
     } else {
         Check::new("preset", title, Status::Warn, format!("Recommended for {:.0} GB: {wanted}.", facts.vram_gb))
             .fix("Apply recommended", false, false)
-    })
-}
-
-fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<Check> {
-    if facts.vendor != 0x10de || !exe.is_file() {
-        return None;
-    }
-    let title = "NVIDIA shader cache profile";
-    let code = command(exe).current_dir(root).arg("nvprofile").status().ok()?.code();
-    Some(match code {
-        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets)."),
-        Some(2) => Check::new("nvprofile", title, Status::Warn, "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.")
-            .fix("Apply NVIDIA profile", true, false),
-        _ => Check::new("nvprofile", title, Status::Info, "Could not be checked."),
     })
 }
 
@@ -566,14 +561,14 @@ fn hw_sch_mode() -> Option<u32> {
 }
 
 fn check_hags(facts: &Facts) -> Option<Check> {
-    (facts.vendor == 0x10de).then(|| hags_check(hw_sch_mode()))
+    (facts.vendor == 0x1002).then(|| hags_check(hw_sch_mode()))
 }
 
 fn hags_check(mode: Option<u32>) -> Check {
     let title = "Hardware-accelerated GPU scheduling";
     match mode {
-        Some(2) => Check::new("hags", title, Status::Ok, "On (needed for DLSS Frame Generation)."),
-        Some(1) => Check::new("hags", title, Status::Warn, "Off: DLSS Frame Generation cannot run without it.").fix("Turn on", true, true),
+        Some(2) => Check::new("hags", title, Status::Ok, "On (recommended for AMD FSR Frame Generation)."),
+        Some(1) => Check::new("hags", title, Status::Warn, "Off: enable it for reliable AMD FSR Frame Generation pacing.").fix("Turn on", true, true),
         // A missing override, an unknown mode or a failed read cannot establish Off (#269).
         _ => Check::new("hags", title, Status::Info, "Could not be checked."),
     }
@@ -850,8 +845,6 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.push(check_pagefile(&facts));
     if let Some(reason) = crate::cpu::incompatibility(exe) {
         checks.push(Check::new("cpu", "CPU", Status::Bad, reason));
-    } else {
-        checks.extend(check_nvprofile(&facts, exe, root));
     }
     checks.extend(check_gpu_preference(&facts, exe));
     checks.extend(check_hags(&facts));
@@ -879,16 +872,6 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
                 "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers' -Name HwSchMode -Type DWord -Value 2",
             )?;
             Ok("Hardware-accelerated GPU scheduling turned on. Restart Windows to apply it.".into())
-        }
-        "nvprofile" => {
-            if let Some(reason) = crate::cpu::incompatibility(exe) {
-                bail!(reason);
-            }
-            if crate::process::run_nvprofile_elevated(exe, root) {
-                Ok("NVIDIA shader cache profile applied.".into())
-            } else {
-                bail!("The NVIDIA profile was not applied (administrator approval canceled or failed).")
-            }
         }
         "gpupref" => {
             set_gpu_pref_high(exe).context("Windows refused the GPU preference.")?;
@@ -1144,22 +1127,24 @@ mod tests {
     }
 
     #[test]
-    fn radeon_does_not_offer_nvidia_fixes() {
-        let facts = Facts { vendor: 0x1002, gpu: "AMD Radeon".into(), vram_gb: 12., ..Facts::default() };
+    fn setup_accepts_only_supported_radeon_hardware() {
+        let facts = Facts { vendor: 0x1002, gpu: "AMD Radeon".into(), vram_gb: 16., ..Facts::default() };
         let check = check_gpu(&facts);
         assert_eq!(check.status, Status::Ok);
         assert!(check.detail.contains("AMD Radeon"));
         assert!(check.fix.is_none());
-        assert!(check_driver(&facts).is_none());
+        assert!(matches!(check_driver(&facts), Some(Check { status: Status::Warn, .. })));
+        for (vendor, vram_gb) in [(0x10de, 16.), (0x1002, 2.)] {
+            let facts = Facts { vendor, gpu: "GPU".into(), vram_gb, ..Facts::default() };
+            assert_eq!(check_gpu(&facts).status, Status::Bad);
+            assert!(check_driver(&facts).is_none() || vendor == 0x1002);
+        }
     }
 
     #[test]
-    fn nvidia_versions_come_from_the_umd_version() {
-        // 32.0.15.7216
-        let umd = (32u64 << 48) | (15 << 16) | 7216;
-        assert_eq!(nvidia_version(umd), (572, 16));
-        // 32.0.16.2147 → 621.47
-        assert_eq!(nvidia_version((32u64 << 48) | (16 << 16) | 2147), (621, 47));
+    fn amd_driver_version_preserves_all_four_umd_parts() {
+        let umd = (32u64 << 48) | (0 << 32) | (21016 << 16) | 1234;
+        assert_eq!(umd_version(umd), [32, 0, 21016, 1234]);
     }
 
     #[test]

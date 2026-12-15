@@ -13,7 +13,6 @@ export interface RadeonCenterModel {
   videoMemory?: VideoMemory | null
   profile: RadeonProfile
   nativeAvailable: boolean
-  xessVerified: boolean
   telemetryPanel: string
 }
 
@@ -37,7 +36,7 @@ function guideSwitch(key: keyof RadeonGuide, label: string, checked: boolean, de
 }
 
 export function renderRadeonCenter(model: RadeonCenterModel): string {
-  const { config, values, profile, xessVerified } = model
+  const { config, values, profile } = model
   const guide = config.radeon
   const fsr = resolveFsrSelection(config.launch.fsrVersion ?? 'auto', profile)
   const memory = vramReadout(model.hardware, model.videoMemory)
@@ -150,10 +149,8 @@ export function renderRadeonCenter(model: RadeonCenterModel): string {
       </section>
 
       <section class="bento-card radeon-fallback-card">
-        <div><span class="card-kicker">${tx('Compatibility fallback')}</span><h3>${tx('Intel XeSS fallback')}</h3><p>${xessVerified
-          ? tx('Use only when diagnosing an FSR runtime issue. XeSS Super Resolution works on Radeon; XeSS FG is capped at 2× outside Intel Arc.')
-          : tx('Intel XeSS is not verified on this installation. Install or repair it on the Runtimes page first: without libxess.dll the runtime stays on its fallback and XeSS never loads.')}</p></div>
-        <div class="fallback-actions"><button type="button" class="btn sm" data-action="use-xess-fallback"${xessVerified ? '' : ` disabled title="${tx('Verify Intel XeSS in Runtimes first')}"`}>${tx('Use XeSS fallback')}</button><button type="button" class="btn sm ghost" data-action="restore-fsr">${tx('Restore FSR Auto')}</button></div>
+        <div><span class="card-kicker">${tx('AMD-only runtime')}</span><h3>${tx('FidelityFX recovery')}</h3><p>${tx('If a provider fails to load, restore FSR Auto and verify the three signed AMD FidelityFX DLLs on the Runtimes page. No NVIDIA or Intel runtime is loaded.')}</p></div>
+        <div class="fallback-actions"><button type="button" class="btn sm" data-action="restore-fsr">${tx('Restore FSR Auto')}</button></div>
       </section>
       </div>
     </div>`

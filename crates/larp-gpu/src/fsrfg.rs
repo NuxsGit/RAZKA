@@ -1,4 +1,4 @@
-//! AMD FSR frame generation: the second of [`crate::dlssfg`]'s two
+//! AMD FSR frame generation: the second of [`crate::framegen`]'s two
 //! generators, through AMD's runtime ([`crate::ffx`]), which runs the newest
 //! version the card has (FSR 4's frame generation on the cards that have
 //! it, else FSR 3.1's frame interpolation). It generates one frame to each
@@ -6,7 +6,7 @@
 //!
 //! It is driven by hand (`frame-interpolation-api.md`, "Dispatch frame
 //! generation"): AMD's replacement swap chain is not made, since
-//! [`crate::dlssfg`] shows and paces the pictures itself. The configuration
+//! [`crate::framegen`] shows and paces the pictures itself. The configuration
 //! and the preparation name `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`
 //! (the generation has no flags), which keeps the
 //! context off the swap chain, as AMD's sample does where it has no
@@ -14,7 +14,7 @@
 //!
 //! A frame of the title's is given to it by three calls, in the order FSR 4
 //! requires (`frame-interpolation-ml.md`, "Call order"), all recorded at the
-//! title's present on [`crate::dlssfg`]'s list, on the graphics queue
+//! title's present on [`crate::framegen`]'s list, on the graphics queue
 //! (no asynchronous work): the configuration; the preparation, with the
 //! frame's depth, motion vectors, jitter and camera, as the title gives
 //! them to its own FidelityFX upscaler; and the generation, with the
@@ -23,7 +23,7 @@
 //! reset, starts the generation anew.
 //!
 //! The context is not thread-safe (`frame-interpolation-api.md`, "Thread
-//! safety"): it is made, used and destroyed under [`crate::dlssfg`]'s lock
+//! safety"): it is made, used and destroyed under [`crate::framegen`]'s lock
 //! of its presenting side.
 
 use std::ffi::c_void;
@@ -282,7 +282,7 @@ pub(crate) struct Context {
     pub(crate) memory: u64,
 }
 
-// SAFETY: the runtime's handle, used under [`crate::dlssfg`]'s lock.
+// SAFETY: the runtime's handle, used under [`crate::framegen`]'s lock.
 unsafe impl Send for Context {}
 // SAFETY: as above.
 unsafe impl Sync for Context {}
@@ -290,8 +290,8 @@ unsafe impl Sync for Context {}
 impl Drop for Context {
     fn drop(&mut self) {
         let Some(api) = ffx::api() else { return };
-        // Every list of ours that named the context has run (as for NGX's
-        // feature, `crate::dlssfg`). The SDK's shutdown configures the
+        // Every list of ours that named the context has run (as for the upscaler's
+        // feature, `crate::framegen`). The SDK's shutdown configures the
         // context off first to flush its replacement swap chain's work,
         // which there is none of here.
         // SAFETY: a context the runtime made.

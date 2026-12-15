@@ -86,7 +86,6 @@ pub(crate) fn class(pool: Pool) -> Class {
         | Pool::RayTracing
         | Pool::FrameGen
         | Pool::Sharpen
-        | Pool::RayReconstruction
         | Pool::Upload
         | Pool::ReadBack
         | Pool::Diagnostics
@@ -580,7 +579,7 @@ fn placement_room_since(f: Figures, placed: u64, upscaler: bool) -> u64 {
 
 /// What the copies leave on a card under [`SHARE_UNDER`] for Ray
 /// Reconstruction or frame generation, past the fifth: their own targets
-/// and input copies, and what NGX and Streamline make for themselves, which
+/// and input copies, and what AMD FidelityFX makes for itself, which
 /// no pool names. An estimate, not a measurement: at a 1440p render the
 /// guides are about 100 MB and frame generation's input copies 30 to 45 MB
 /// a frame held, and the runtimes' own share is not reported.
@@ -588,7 +587,7 @@ const UPSCALER_ROOM: u64 = 512 << 20;
 
 /// The use the copies placed on the card may bring the card's to: four
 /// fifths of the budget, less [`UPSCALER_ROOM`] on a card under
-/// [`SHARE_UNDER`] with Ray Reconstruction or frame generation on. A copy
+/// [`SHARE_UNDER`] with frame generation on. A copy
 /// past it is placed in the PC's memory, which costs reads over the bus;
 /// past the budget the system pages and the device is removed.
 fn placement_cap(budget: u64, upscaler: bool) -> u64 {
@@ -600,10 +599,10 @@ fn placement_cap(budget: u64, upscaler: bool) -> u64 {
     }
 }
 
-/// Whether Ray Reconstruction or frame generation is on, so takes card
+/// Whether frame generation is on, so takes card
 /// memory of its own ([`placement_cap`]).
 fn upscaler_on() -> bool {
-    crate::rr::ready() || crate::dlssfg::generated_each() > 0
+    crate::framegen::generated_each() > 0
 }
 
 fn placement_room() -> u64 {

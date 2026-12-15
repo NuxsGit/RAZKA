@@ -1,8 +1,8 @@
 //! AMD's FidelityFX runtime on the host: the loader
 //! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
-//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
-//! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
+//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::upscaler`])
+//! and FSR frame generation ([`crate::framegen`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
 //! nothing of AMD's is part of this program. Its API is the public one of

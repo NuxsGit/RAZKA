@@ -3202,7 +3202,7 @@ pub(crate) fn table_writing(i: u32) {
 
 /// The list a submission names in place of title list `this` (with calls
 /// written down, the list of ours they are translated into; for what is
-/// keyed by the list until its submission, `crate::dlssfg`).
+/// keyed by the list until its submission, `crate::framegen`).
 pub(crate) fn submitted_as(this: This) -> This {
     if thin::on() {
         thin::submitted_as(this)

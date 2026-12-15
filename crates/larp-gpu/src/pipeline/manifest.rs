@@ -80,8 +80,6 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PIPELINE_BANNER",
     "LARP_IN_WORLD_PIPELINE_WORKERS",
     "LARP_HITCH_MS",
-    "LARP_RR_PREWARM_SR",
-    "LARP_RR_FRESH_FRAMES",
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_DRIVER_CACHE_TRIM",
@@ -113,10 +111,16 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_VSYNC",
     "LARP_NO_TEARING",
     "LARP_PERF_OVERLAY",
+    "LARP_FSR_PATH",
+    "LARP_FSR_VERSION",
+    "LARP_UPSCALER",
+    "LARP_UPSCALER_SCALE",
+    "LARP_SHARPENING",
+    "LARP_SHARPENER",
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_GENERATOR",
     "LARP_PANEL_SCALE",
     "LARP_OVERLAY_THEME",
-    "LARP_DLSS_PRESET",
-    "LARP_XESS_FG",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
     "LARP_MOUSE_RAW_THREAD",
@@ -146,13 +150,11 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_SHED_DXIL",
     "LARP_COMPACT_TEXTURES",
     "LARP_GPU_DETILE",
-    "LARP_DLSS_KEEP_SR",
     "LARP_MMCSS_RELAY",
     "LARP_ALIAS_TILED",
-    "LARP_LATEWARP_PATH",
 ];
 /// Nor do those with these prefixes.
-const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
+const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
 
 /// `LARP_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -838,11 +840,17 @@ mod tests {
         for key in [
             "LARP_NO_TEARING",
             "LARP_PERF_OVERLAY",
+    "LARP_FSR_PATH",
+    "LARP_FSR_VERSION",
+    "LARP_UPSCALER",
+    "LARP_UPSCALER_SCALE",
+    "LARP_SHARPENING",
+    "LARP_SHARPENER",
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_GENERATOR",
             "LARP_PANEL_SCALE",
             "LARP_OVERLAY_THEME",
-            "LARP_DLSS_PRESET",
-            "LARP_XESS_FG",
-            "Larp_Input_Script",
+                            "Larp_Input_Script",
             "LARP_PROMPTS",
             "LARP_MNK_BINDINGS",
             "LARP_DS_TRIGGERS",
@@ -869,8 +877,7 @@ mod tests {
             "LARP_INFLATE_CACHE_MB",
             "LARP_INFLATE_STATS",
             "LARP_ARENA_KEEP",
-            "LARP_RR_FRESH_FRAMES",
-            "LARP_PSO_BIND_TRACE_US",
+                    "LARP_PSO_BIND_TRACE_US",
             "LARP_PSO_PREBIND",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
@@ -881,8 +888,7 @@ mod tests {
             "LARP_DS_UNKNOWN",
             "LARP_MIP_BIAS",
             "LARP_SHADER_REPLACE",
-            "LARP_DLSS_INT8",
-            "LARP_MFG_UNLOCKER",
+            "LARP_FRAME_WARP",
             "LARP_RT",
             "LARP_AMD_GLASS_PREPASS",
             "VKD3D_CONFIG",

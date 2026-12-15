@@ -30,27 +30,19 @@ pub enum Target {
     /// The render size while an upscaler of ours answers the title's, as
     /// a part of the output size (`apps/larp` `fsr_render_size`).
     UpscalerScale,
-    /// The driver's low latency mode (`larp_gpu::reflex`): 0 off, 1 on,
-    /// 2 on with boost.
-    Reflex,
-    /// Native experimental Frame Warp & Async Reprojection (`larp_gpu::framewarp`):
-    /// 0 off (default), 1 auto (NVIDIA Reflex 2 / Native), 2 nvidia, 3 native, 4 async.
-    FrameWarp,
-    /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR.
+    /// What answers the title's upscaler (`larp_gpu::upscaler`): 0 the
+    /// title's own, 1 automatic (FSR), 2 FSR.
     Upscaler,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
-    /// Which sharpening filter runs on DLSS output (`larp_gpu::sharpen`):
+    /// Which sharpening filter runs on FSR output (`larp_gpu::sharpen`):
     /// 0 AMD RCAS (default), 1 AMD CAS.
     Sharpener,
-    /// DLSS Ray Reconstruction: 0 off, 1 on.
-    RayReconstruction,
     /// The pictures frame generation makes to each of the title's frames
-    /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
+    /// (`larp_gpu::framegen`): 0 none, 1 one generated frame (2x).
     FrameGeneration,
-    /// What generates them (`larp_gpu::dlssfg`): 1 DLSS, 2 FSR.
+    /// What generates them (`larp_gpu::framegen`): 1 automatic (FSR), 2 FSR.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
@@ -89,15 +81,12 @@ impl Target {
     pub const fn layer_default(self) -> Option<&'static str> {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
-            Target::Upscaler => Some("DLSS where the card has it, else FSR"),
+            Target::Upscaler => Some("FSR"),
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("0.2"),
-            Target::RayReconstruction => Some("off"),
             Target::Sharpener => Some("rcas"),
-            Target::Reflex => Some("on"),
-            Target::FrameWarp => Some("off"),
             Target::FrameGeneration => Some("off"),
-            Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
+            Target::FrameGenerator => Some("FSR"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
@@ -117,12 +106,9 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => true,
             Target::UpscalerScale
-            | Target::Reflex
-            | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
-            | Target::RayReconstruction
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -282,11 +268,6 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Parsed and preserved in settings.ini, never listed by either settings UI.
-    pub const fn ini_only(&self) -> bool {
-        matches!(self.target, Target::FrameWarp)
-    }
-
     /// Whether the option is given at the launch alone, by its environment
     /// variable: the output size, which the launcher passes through
     /// `LARP_RESOLUTION` instead of writing into `settings.ini`.
@@ -477,9 +458,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select DLSS, FSR or XeSS to change the render scale.",
+        about: "Game Default (TAAU) uses the game's upscaler. At 1920x1080 it renders at 1280x720. Select Auto or FSR to use host AMD FidelityFX and change the render scale.",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
+        choices: &[c("off", 0.0), c("auto", 1.0), c("fsr", 2.0)],
         when: When::Reset,
         env: Some("LARP_UPSCALER"),
     },
@@ -487,7 +468,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_mode",
         page: Page::Picture,
         label: "Upscaler mode",
-        about: "Native uses DLAA with DLSS. Series S supports up to 2560x1440 (experimental). At 1920x1080, Quality renders at 1280x720.",
+        about: "Native uses FSR Native AA. Series S supports up to 2560x1440 (experimental). At 1920x1080, Quality renders at 1280x720.",
         target: Target::UpscalerScale,
         choices: &[
             c("native", 1.0),
@@ -504,7 +485,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpening",
         page: Page::Picture,
         label: "Upscaler sharpening",
-        about: "Sharpening strength for the upscaled picture (off to 1.0): runs AMD RCAS or CAS under DLSS, FSR's own RCAS under FSR, none with the title's own upscaler.",
+        about: "Sharpening strength for the upscaled picture (off to 1.0): FSR uses its own RCAS, or a separate AMD CAS pass; none with the title's own upscaler.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -526,38 +507,19 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_sharpener",
         page: Page::Picture,
         label: "Sharpening filter",
-        about: "AMD RCAS (anti-ringing + denoise, default; FSR native path) or AMD CAS (contrast-adaptive compute pass on FSR and DLSS). Switches live.",
+        about: "FSR uses its built-in RCAS (default) or a separate contrast-adaptive AMD CAS compute pass. Switches live.",
         target: Target::Sharpener,
         choices: &[c("rcas", 0.0), c("cas", 1.0)],
         when: When::Now,
         env: Some("LARP_SHARPENER"),
     },
     Setting {
-        key: "ray_reconstruction",
-        page: Page::Picture,
-        label: "Ray Reconstruction",
-        about: "Use DLSS to denoise ray-traced reflections and shadows. Requires nvngx_dlssd.dll. The title's spatial filters are configured at startup.",
-        target: Target::RayReconstruction,
-        choices: &[c("off", 0.0), c("on", 1.0)],
-        when: When::Now,
-        env: Some("LARP_RR"),
-    },
-    Setting {
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames (2x to 8x). Each backend's real limit applies: FSR interpolates one frame (2x), XeSS is 2x on NVIDIA/AMD and up to 4x on Intel Arc, DLSS/MFG follows Streamline; higher requests are capped and shown in the status. Above 2x adds input latency: on RDNA 4, start from 60+ real FPS and pair with AMD Anti-Lag 2. Needs DLSS, FSR or XeSS upscaling.",
+        about: "AMD FSR Frame Generation interpolates one picture between rendered frames (2x). Requires FSR upscaling and motion vectors; higher legacy values are capped at 2x. Start from 60+ real FPS and pair with AMD Anti-Lag.",
         target: Target::FrameGeneration,
-        choices: &[
-            c("off", 0.0),
-            c("2x", 1.0),
-            c("3x", 2.0),
-            c("4x", 3.0),
-            c("5x", 4.0),
-            c("6x", 5.0),
-            c("7x", 6.0),
-            c("8x", 7.0),
-        ],
+        choices: &[c("off", 0.0), c("2x", 1.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATION"),
     },
@@ -565,31 +527,11 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation (Streamline; RTX 40/50 or MFG-Unlocker), AMD FSR (2x on any card), or Intel XeSS (2x on NVIDIA/AMD, 2x-4x on Intel Arc; libxess_fg.dll + libxell.dll in xess\\ beside vodka.exe; takes effect on restart).",
+        about: "AMD FSR Frame Generation (2x). Auto and FSR both select the host AMD runtime.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("xess", 3.0)],
+        choices: &[c("auto", 1.0), c("fsr", 2.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
-    },
-    Setting {
-        key: "reflex",
-        page: Page::Picture,
-        label: "NVIDIA Reflex",
-        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
-        target: Target::Reflex,
-        choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
-        when: When::Now,
-        env: Some("LARP_REFLEX"),
-    },
-    Setting {
-        key: "frame_warp",
-        page: Page::Picture,
-        label: "Reflex 2 Frame Warp (Experimental)",
-        about: "Experimental NVIDIA Reflex 2 Frame Warp (requires nvngx_latewarp.dll in dlss/ or streamline/). Warps each HUDless 3D frame to your latest camera aim right before display while keeping the HUD unwarped. Best in 1st-person at high FPS without Frame Gen. Off by default.",
-        target: Target::FrameWarp,
-        choices: &[c("off", 0.0), c("on", 1.0)],
-        when: When::Now,
-        env: None,
     },
     Setting {
         key: "texture_detail",
@@ -713,7 +655,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
-        about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
+        about: "The title's own render size as a part of the output size; while FSR upscales its size is used instead.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
         target: field(0x594, Kind::I32),
         choices: &[
@@ -1853,7 +1795,7 @@ mod tests {
         assert_eq!(def.page, Page::Picture);
         assert_eq!(def.target, Target::PanelScale);
         assert_eq!(def.target.layer_default(), Some("100%"));
-        assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
+        assert!(!def.target.in_block() && !def.at_launch());
         assert_eq!(def.when, When::Now);
         assert_eq!(def.env, Some("LARP_PANEL_SCALE"));
         assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);

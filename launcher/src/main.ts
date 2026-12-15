@@ -1,12 +1,6 @@
 import { radeonRuntimePlan, vendor } from './runtimePlan'
 import { createLiveTelemetry, frameMetricDetails, frameMetricTitle, updateFrameMetrics } from './frameMetrics'
-import {
-  clampedFgValue,
-  fgRateToMultiplier,
-  frameGenerationCap,
-  radeonProfile,
-  type RadeonProfile,
-} from './radeon'
+import { radeonProfile, type RadeonProfile } from './radeon'
 import {
   activeRadeonPresetLabel,
   RADEON_PRESET_IDS,
@@ -115,28 +109,20 @@ const TITLE_CASE: Values = {
   default: 'Auto',
   borderless: 'Borderless',
   windowed: 'Windowed',
-  dlss: 'DLSS',
   fsr: 'FSR',
-  xess: 'XeSS',
   rcas: 'RCAS',
   cas: 'CAS',
   off: 'Off',
   on: 'On',
   boost: 'Boost',
   hardware: 'Hardware',
-  native: 'Native / DLAA',
+  native: 'Native AA',
   quality: 'Quality',
   balanced: 'Balanced',
   performance: 'Performance',
   'ultra quality': 'Ultra Quality',
   'ultra performance': 'Ultra Performance',
   '2x': '2×',
-  '3x': '3×',
-  '4x': '4×',
-  '5x': '5×',
-  '6x': '6×',
-  '7x': '7×',
-  '8x': '8×',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
@@ -274,50 +260,21 @@ function formatTimestamp(): string {
 function compactGpuName(gpu: string | null | undefined): string {
   if (!gpu) return hardware ? t('No GPU reported') : t('Detecting…')
   return gpu
-    .replace(/\bNVIDIA\s+GeForce\s+/i, '')
     .replace(/\bAMD\s+Radeon\s+/i, 'Radeon ')
-    .replace(/\bIntel\(R\)\s+/i, 'Intel ')
     .replace(/\(TM\)|\(R\)/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
 
-function isNvidiaGpu(): boolean {
-  return vendor(hardware) === 'nvidia'
-}
-
-function isIntelGpu(): boolean {
-  return vendor(hardware) === 'intel'
-}
-
 function selectedRuntimes() {
   return radeonRuntimePlan(packages, {
     upscaler: settingValue('upscaler'), generator: settingValue('frame_generator'),
-    generation: settingValue('frame_generation'), rr: settingValue('ray_reconstruction'),
-    int8: config.launch.dlssInt8 !== 'off', unlocker: config.launch.useMfgUnlocker,
+    generation: settingValue('frame_generation'),
   })
 }
 
-const NVIDIA_ONLY_UI_KEYS = new Set([
-  'dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker',
-])
-
 function visibleSettingOptions(key: string): SegmentedOption[] {
-  const options = key === 'frame_generation' ? frameGenerationOptions() : segmentedTitleControls[key] ?? []
-  return key === 'upscaler' || key === 'frame_generator'
-    ? options.filter(option => option.value !== 'dlss')
-    : options
-}
-
-function frameGenerationOptions(): SegmentedOption[] {
-  const cap = frameGenerationCap(settingValue('frame_generator'), hardware)
-  if (!cap.reason) return segmentedTitleControls.frame_generation
-  const reason = cap.reason === 'fsr2x'
-    ? 'FSR Frame Generation supports 2× only.'
-    : 'Intel XeSS Frame Generation runs at 2× outside Intel Arc (3×/4× require Intel Arc).'
-  return segmentedTitleControls.frame_generation.map(opt =>
-    fgRateToMultiplier(opt.value) > cap.max ? { ...opt, disabled: true, title: reason } : opt,
-  )
+  return segmentedTitleControls[key] ?? []
 }
 
 function larpRootDir(): string {
@@ -424,22 +381,12 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
   const fgOff = fg === 'default' || fg === 'off'
-  const gen = settingValue('frame_generator')
-
-  if (!isNvidiaGpu() && ['dlssPreset', 'dlssInt8', 'ray_reconstruction', 'reflex', 'mfgUnlocker', 'useMfgUnlocker'].includes(key)) {
-    return { disabled: true, offHint: t('DLSS needs an RTX card. FSR works on most GPUs.') }
-  }
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
-    if (up === 'off') return { disabled: true, offHint: t('Choose FSR or XeSS to adjust this.') }
-  }
-  if (key === 'dlssPreset' || key === 'ray_reconstruction' || key === 'dlssInt8') {
-    if (up === 'off' || up === 'fsr' || up === 'xess') {
-      return { disabled: true, offHint: t('Only when Upscaler is set to DLSS or Auto.') }
-    }
+    if (up === 'off') return { disabled: true, offHint: t('Choose Auto or FSR to adjust this.') }
   }
   if (key === 'upscaler_sharpener') {
     if (up === 'off') {
-      return { disabled: true, offHint: t('Choose FSR or XeSS to adjust this.') }
+      return { disabled: true, offHint: t('Choose Auto or FSR to adjust this.') }
     }
     const sharp = settingValue('upscaler_sharpening')
     if (sharp === 'off') {
@@ -447,11 +394,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     }
   }
   if (key === 'frame_generator') {
-    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose FSR or XeSS.') }
-  }
-  if (key === 'useMfgUnlocker') {
-    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to use MFG-Unlocker.') }
-    if (gen === 'fsr' || gen === 'xess') return { disabled: true, offHint: t('Only used with DLSS Frame Generation.') }
+    if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose Auto or FSR.') }
   }
   return { disabled: false }
 }
@@ -685,18 +628,9 @@ function saveTitleSetting(key: string, nextValue: string, label?: string, deboun
   if (nextValue === 'default') delete values[key]
   else values[key] = nextValue
   pendingSettingWrites[key] = nextValue
-  if (key === 'upscaler' && (nextValue === 'fsr' || nextValue === 'xess')) {
+  if (key === 'upscaler' && nextValue === 'fsr') {
     values.frame_generator = nextValue
     pendingSettingWrites.frame_generator = nextValue
-  }
-
-  // Clamp any rate above the selected generator's real cap on this GPU.
-  if (key === 'frame_generator') {
-    const clamped = clampedFgValue(settingValue('frame_generation'), frameGenerationCap(nextValue, hardware))
-    if (clamped) {
-      values.frame_generation = clamped
-      pendingSettingWrites.frame_generation = clamped
-    }
   }
 
   const readable = label ?? definitions.get(key)?.label ?? key
@@ -929,10 +863,7 @@ function renderSegmentedHtml(
   disabled = false,
 ): string {
   const label = kind === 'setting' ? definitions.get(key)?.label : launchFields.find(f => f.key === key)?.label
-  if (key === 'upscaler' || key === 'frame_generator') {
-    options = options.filter(option => option.value !== 'dlss')
-    if (current === 'dlss') current = 'default'
-  }
+  if ((key === 'upscaler' || key === 'frame_generator') && current === 'auto') current = 'default'
   return renderChoices(kind, key, label ?? key, current, options, disabled)
 }
 
@@ -1002,7 +933,7 @@ function isSeriesS(): boolean {
 }
 
 function nativeAvailable(): boolean {
-  return allowsNative(config.launch.console, config.launch.resolution, settingValue('upscaler'), false)
+  return allowsNative(config.launch.console)
 }
 
 // Keep a saved Native preference when changing profile or resolution. Display
@@ -1024,7 +955,7 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const backend = settingValue('upscaler')
   const opts = ['default', ...choices].map(mode => {
     const label = mode === 'default' ? t('Auto') : formatChoiceLabel(mode)
-    const size = renderDimensions(profile, resolution, mode, backend, false)
+    const size = renderDimensions(profile, resolution, mode, backend)
     return [mode, size ? `${label} · \u2066${size}\u2069` : label]
   })
   return `
@@ -1358,7 +1289,7 @@ function launchChoiceLabel(label: string): string {
 }
 
 function renderLaunchFieldRow(field: LaunchFieldMeta): string {
-  const id = field.control === 'dll' ? 'path-mfgUnlocker' : 'option-' + field.key
+  const id = 'option-' + field.key
   const val = config.launch[field.key]
   const modified = isLaunchModified(field.key)
   const dim = getFieldDimState(field.key)
@@ -1377,31 +1308,6 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
     if (sdl && (sdl.missing.includes('SDL3.dll') || sdl.mismatched.includes('SDL3.dll'))) {
       desc += ' ' + t('Check SDL3.dll in Runtimes or in your custom SDL folder.')
     }
-  }
-
-  if (field.control === 'dll') {
-    const strVal = String(val ?? '')
-    return `
-      <div class="setting-row is-path-row ${modified ? 'is-modified' : ''}" data-row-key="${esc(field.key)}">
-        <div class="setting-path-head">
-          <div class="setting-info">
-            <div class="setting-label-row">
-              <label class="setting-label" for="${id}">${tx(field.label)}</label>
-              <span class="mod-dot" title="${tx('Modified from default')}"></span>
-            </div>
-            <p class="setting-desc">${tx(desc)}</p>
-          </div>
-          <button type="button" class="btn sm icon-only ghost revert-btn"
-            data-revert-kind="option" data-revert-key="${esc(field.key)}"
-            title="${tx('Clear {0}', t(field.label))}" aria-label="${tx('Clear {0}', t(field.label))}">${icons.revert}</button>
-        </div>
-        <div class="path-input-group">
-          <input class="input" id="${id}" data-path="mfgUnlocker" spellcheck="false"
-            value="${esc(strVal)}" placeholder="${tx('Auto · uses built-in mfg/MFGUnlocker.dll')}" title="${esc(strVal)}">
-          ${strVal ? `<button type="button" class="btn sm icon-only ghost" data-clear-path="mfgUnlocker" title="${tx('Clear override')}" aria-label="${tx('Clear override')}">${icons.close}</button>` : ''}
-          <button type="button" class="btn sm" id="browse-mfgUnlocker" data-pick="mfgUnlocker">${icons.folder}<span>${tx('Browse')}</span></button>
-        </div>
-      </div>`
   }
 
   let controlHtml = ''
@@ -1504,7 +1410,6 @@ function renderPathSettingRow(key: keyof Paths): string {
 
 function renderFieldByKey(key: string): string {
   const def = definitions.get(key)
-  if (NVIDIA_ONLY_UI_KEYS.has(key)) return ''
   if (def) return renderTitleSettingRow(def)
   const lf = launchFields.find(f => f.key === key)
   if (lf) return renderLaunchFieldRow(lf)
@@ -2200,7 +2105,6 @@ function drawSettingsTabContent(): void {
 
   const filterKeys = (keys: string[], groupLabel: string, searchAliases: string): string =>
     keys
-      .filter(key => !NVIDIA_ONLY_UI_KEYS.has(key))
       .map(key => {
         const def = definitions.get(key)
         if (def && matches(groupLabel, searchAliases, key, def.label, def.description, friendlyDescriptions[key] ?? '', ...(segmentedTitleControls[key] ?? []).map(item => item.label), ...def.choices, ...def.choices.map(formatChoiceLabel))) {
@@ -2220,7 +2124,7 @@ function drawSettingsTabContent(): void {
     filterKeys(advancedOverrideFields, 'Overrides & Entitlements', 'overrides entitlements game packs') +
     (matches('shader replacements folder override', 'shaderReplace', t('Shader Replacements Folder')) ? renderPathSettingRow('shaderReplace') : '')
 
-  const advancedDefs = [...definitions.values()].filter(def => def.advanced && !NVIDIA_ONLY_UI_KEYS.has(def.key))
+  const advancedDefs = [...definitions.values()].filter(def => def.advanced)
   let untestedCount = 0
   const untestedGroupsHtml = advancedGroups
     .map(group => {
@@ -2361,10 +2265,6 @@ function updateRadeonPlayCard(): void {
   updateDashboardTelemetry()
 }
 
-function xessRuntimeVerified(): boolean {
-  return packages.some(pkg => pkg.id === 'xess' && pkg.status === 'Verified')
-}
-
 function renderRadeonView(): string {
   return renderRadeonCenter({
     config,
@@ -2373,7 +2273,6 @@ function renderRadeonView(): string {
     videoMemory,
     profile: radeonInfo(),
     nativeAvailable: nativeAvailable(),
-    xessVerified: xessRuntimeVerified(),
     telemetryPanel: renderRadeonTelemetryInner(),
   })
 }
@@ -2835,7 +2734,7 @@ async function refreshSettings(report = false): Promise<void> {
   }
 }
 
-function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Promise<boolean> {
+function changePath(key: keyof Paths, value: string): Promise<boolean> {
   if (updateInstalling) return Promise.resolve(false)
   if (key !== 'cacheDir') return savePath(key, value)
   // The input's change event runs on blur, before Open receives its click.
@@ -2846,9 +2745,9 @@ function changePath(key: keyof Paths | 'mfgUnlocker', value: string): Promise<bo
   return edit.saved
 }
 
-async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: CacheEdit): Promise<boolean> {
+async function savePath(key: keyof Paths, value: string, edit?: CacheEdit): Promise<boolean> {
   const revision = updateRevision
-  const previous = key === 'mfgUnlocker' ? config.launch.mfgUnlocker : config.paths[key]
+  const previous = config.paths[key]
   const original = el<HTMLInputElement>('path-' + key)
   const syncInput = (next: string) => {
     const input = edit ? el<HTMLInputElement>('path-cacheDir') : original
@@ -2883,7 +2782,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
     }
     if (edit && edit !== cacheEdit) return false
     if (revision !== updateRevision) {
-      syncInput(key === 'mfgUnlocker' ? config.launch.mfgUnlocker : config.paths[key])
+      syncInput(config.paths[key])
       return false
     }
     if (key === 'bindings' || key === 'gameDir') {
@@ -2892,8 +2791,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       bindingsLoading = false
       capturingBind = null
     }
-    if (key === 'mfgUnlocker') config.launch.mfgUnlocker = value
-    else if (!edit) config.paths[key] = value
+    if (!edit) config.paths[key] = value
     if (key === 'dataDir') {
       saveSourcesRequest++
       saveSources = null
@@ -2904,7 +2802,7 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
     }
     syncInput(value)
     setNotice()
-    const label = key === 'mfgUnlocker' ? t('Custom MFG DLL') : pathFields.find(f => f.key === key)?.label
+    const label = pathFields.find(f => f.key === key)?.label
     if (edit) {
       const done = saveConfig(label, value)
       cacheWrite = { value, done }
@@ -2939,21 +2837,21 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
   } catch (error) {
     if (edit && (edit !== cacheEdit || revision !== updateRevision)) return false
     if (edit && !saved) syncInput(edit.value = config.paths.cacheDir)
-    else if (!edit && (key === 'mfgUnlocker' ? config.launch.mfgUnlocker : config.paths[key]) === previous) syncInput(previous)
+    else if (!edit && (config.paths[key]) === previous) syncInput(previous)
     setNotice(error, true)
     return false
   }
 }
 
-async function pickPath(key: keyof Paths | 'mfgUnlocker'): Promise<void> {
+async function pickPath(key: keyof Paths): Promise<void> {
   if (updateInstalling) return
   const revision = updateRevision
   const before = key === 'cacheDir' ? cacheEdit : undefined
   const field = pathFields.find(f => f.key === key)
-  const ext = key === 'mfgUnlocker' ? 'dll' : field?.ext
-  const current = key === 'mfgUnlocker' ? config.launch.mfgUnlocker : config.paths[key]
+  const ext = field?.ext
+  const current = config.paths[key]
   const chosen = await open({
-    title: t('Select {0}', t(field?.label ?? 'MFG-Unlocker DLL')),
+    title: t('Select {0}', t(field?.label ?? '')),
     directory: !ext,
     multiple: false,
     defaultPath: current || undefined,
@@ -2975,7 +2873,7 @@ async function launchProcess(kind: ProcessKind): Promise<void> {
     // Blur starts path validation before Play or Prepare gets the click.
     // That work can still be waiting to enter the config queue.
     const revision = updateRevision
-    const needsCache = kind !== 'profile'
+    const needsCache = true
     if (needsCache && cacheEdit && !cacheEdit.saved) void changePath('cacheDir', cacheEdit.value.trim())
     const edit = needsCache ? cacheEdit : undefined
     if (edit && !await edit.saved) {
@@ -3303,7 +3201,7 @@ async function refreshPcChecks(): Promise<void> {
       console: config.launch.console,
       texture: settingValue('texture_detail'),
     })
-    if (request === setupChecksRequest) setupChecks = checks.filter(check => !['driver', 'nvprofile'].includes(check.id))
+    if (request === setupChecksRequest) setupChecks = checks
   } catch (error) {
     if (request === setupChecksRequest) setNotice(error, true)
   } finally {
@@ -3342,6 +3240,8 @@ async function applySetupFix(id: string): Promise<boolean> {
       setupResults[id] = t('Recommended settings applied.')
     } else if (id === 'gpu') {
       await invoke<void>('open_link', { name: 'larpcity-releases' })
+    } else if (id === 'driver') {
+      await invoke<void>('open_link', { name: 'adrenalin' })
     } else {
       setupResults[id] = await invoke<string>('pc_fix', { config, id })
     }
@@ -3463,7 +3363,7 @@ function renderSetup(): string {
           <div class="runtimes-summary-top">
             <span class="card-title">${tx('Moving from VODKA, LarpCity or CNF/VIctory?')}</span>
           </div>
-          <p class="runtime-detail">${tx('Detect your old installation, adapt incompatible NVIDIA settings on Radeon, and keep a timestamped backup of everything replaced.')}</p>
+          <p class="runtime-detail">${tx('Detect your old installation, remove retired vendor settings, and keep a timestamped backup of everything replaced.')}</p>
         </div>
         <div class="runtimes-top-actions">
           <button type="button" class="btn primary" id="open-legacy-migration" data-action="open-legacy-migration"${updateInstalling || setupBusy ? ' disabled' : ''}>
@@ -3691,18 +3591,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'apply-radeon-preset':
       if (triggerBtn?.dataset.radeonPreset) applyRadeonPreset(triggerBtn.dataset.radeonPreset as RadeonPresetId)
-      break
-    case 'use-xess-fallback':
-      if (!xessRuntimeVerified()) {
-        setNotice(t('Intel XeSS is not verified. Install or repair it on the Runtimes page before enabling this fallback.'), true, [
-          { label: 'Open Runtimes', action: 'notice-open-runtimes', primary: true },
-        ])
-        break
-      }
-      saveTitleSetting('upscaler', 'xess')
-      values.frame_generator = 'xess'
-      pendingSettingWrites.frame_generator = 'xess'
-      refreshSettingsViewPreservingFocus()
       break
     case 'restore-fsr':
       config.launch.fsrVersion = 'auto'
@@ -4107,9 +3995,9 @@ function wireEvents(): void {
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
       } else if (button.dataset.pick) {
-        await pickPath(button.dataset.pick as keyof Paths | 'mfgUnlocker')
+        await pickPath(button.dataset.pick as keyof Paths)
       } else if (button.dataset.clearPath) {
-        await changePath(button.dataset.clearPath as keyof Paths | 'mfgUnlocker', '')
+        await changePath(button.dataset.clearPath as keyof Paths, '')
       } else if (button.dataset.process) {
         await launchProcess(button.dataset.process as ProcessKind)
       } else if (button.dataset.runtime) {
@@ -4132,8 +4020,6 @@ function wireEvents(): void {
         if (kind === 'setting') {
           saveTitleSetting(key, 'default')
           refreshSettingsViewPreservingFocus()
-        } else if (key === 'mfgUnlocker') {
-          await changePath('mfgUnlocker', '')
         } else {
           const defVal = boot.defaultLaunch[key as keyof LaunchOptions]
           setLaunchOptionValue(key as keyof LaunchOptions, defVal)
@@ -4170,7 +4056,7 @@ function wireEvents(): void {
     } else if (target.dataset.launcherLanguage) {
       void changeLanguage(target.value).catch(error => setNotice(error, true))
     } else if (target.dataset.path) {
-      void changePath(target.dataset.path as keyof Paths | 'mfgUnlocker', target.value.trim())
+      void changePath(target.dataset.path as keyof Paths, target.value.trim())
     } else if (target.dataset.titleSwitch && target instanceof HTMLInputElement) {
       const key = target.dataset.titleSwitch
       const off = titleSwitchOff[key]

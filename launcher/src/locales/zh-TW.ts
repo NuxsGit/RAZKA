@@ -1,6 +1,15 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Turn on Frame Generation above to choose Auto or FSR.": "Turn on Frame Generation above to choose FSR or XeSS.",
+  "FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.": "FSR FG produces 1 interpolated frame (2×). Higher backend targets are shown but never faked.",
+  "Choose Auto or FSR to adjust this.": "請選擇 FSR 或 Auto 以調整此項。",
+  "Detect your old installation, remove retired vendor settings, and keep a timestamped backup of everything replaced.": "偵測舊安裝，在 Radeon 上調整不相容的 NVIDIA 設定，並為所有被取代的內容保留具時間戳記的備份。",
+  "AMD FSR Frame Generation runs at 2×.": "FSR 影格生成僅支援 2×。",
+  "Auto uses AMD FSR 3.1 on this Radeon GPU. FSR 4 ML requires RDNA 4; other requests fall back to FSR 3.1.": "自動模式讓 FidelityFX 依此 GPU 選擇：RDNA 4 使用 FSR 4，RDNA 3 使用 FSR 3.1。在 RDNA 4 以外明確要求 FSR 4 時會回退至 FSR 3.1。",
+  "AMD-only runtime": "AMD 技術 — Restore FSR Auto",
+  "FidelityFX recovery": "AMD 技術 — Restore FSR Auto",
+  "If a provider fails to load, restore FSR Auto and verify the three signed AMD FidelityFX DLLs on the Runtimes page. No NVIDIA or Intel runtime is loaded.": "Restore FSR Auto — 執行環境 · AMD FidelityFX",
   // RAZKA — rebrand
   "Set up RAZKA": "設定 RAZKA",
   "RAZKA version": "RAZKA 版本",

@@ -1,61 +1,34 @@
 import type { Hardware, Package } from './types'
 
-export function vendor(gpu?: Hardware): 'nvidia' | 'amd' | 'intel' | 'unknown' {
-  switch (gpu?.vendorId) {
-    case 0x10de: return 'nvidia'
-    case 0x1002: return 'amd'
-    case 0x8086: return 'intel'
-  }
-  const name = gpu?.gpu ?? ''
-  if (/nvidia|geforce|rtx|gtx/i.test(name)) return 'nvidia'
-  if (/amd|radeon/i.test(name)) return 'amd'
-  if (/intel|\barc\b/i.test(name)) return 'intel'
-  return 'unknown'
+/** Runtime backend support is deliberately AMD-only. Keep detection for diagnostics. */
+export function vendor(gpu?: Hardware): 'amd' | 'unsupported' {
+  if (gpu?.vendorId === 0x1002) return 'amd'
+  if (gpu?.vendorId != null) return 'unsupported'
+  return /amd|radeon/i.test(gpu?.gpu ?? '') ? 'amd' : 'unsupported'
 }
 
 interface Selection {
   upscaler: string
   generator: string
   generation: string
-  rr: string
-  int8: boolean
-  unlocker: boolean
 }
 
-export function runtimePlan(packages: Package[], gpu: Hardware | undefined, selected: Selection) {
-  const target = vendor(gpu)
-  const rtx = target === 'nvidia'
-  const automatic = rtx ? 'dlss' : 'fsr'
-  const provider = (value: string) =>
-    value === 'default' || (!rtx && value === 'dlss') ? automatic : value
-  const up = provider(selected.upscaler)
-  const fg = provider(selected.generator)
+const AMD_RUNTIME_IDS = new Set(['agility', 'sdl', 'fsr'])
+
+export function runtimePlan(packages: Package[], _gpu: Hardware | undefined, selected: Selection) {
   const wanted = new Set(['agility', 'sdl'])
-  if (up !== 'off') wanted.add(up)
-  if (up === 'dlss') {
-    if (selected.rr === 'on') wanted.add('dlss-rr')
-    if (selected.int8) wanted.add('dlss-int8')
-  }
-  if (!['default', 'off'].includes(selected.generation)) {
-    wanted.add(fg)
-    if (fg === 'dlss') {
-      wanted.add('streamline')
-      if (selected.unlocker) wanted.add('mfg')
-    }
-  }
-  const recommended = packages.filter(pkg => wanted.has(pkg.id))
-  const optional = packages.filter(pkg => !wanted.has(pkg.id))
+  if (!['off', 'taau'].includes(selected.upscaler)) wanted.add('fsr')
+  if (!['default', 'off'].includes(selected.generation)) wanted.add('fsr')
+  // Legacy saved provider names are harmless: Auto and every retired provider
+  // resolve to AMD FSR in the runtime.
+  void selected.generator
+  const available = packages.filter(pkg => AMD_RUNTIME_IDS.has(pkg.id))
+  const recommended = available.filter(pkg => wanted.has(pkg.id))
+  const optional = available.filter(pkg => !wanted.has(pkg.id))
   const pending = recommended.filter(pkg => pkg.status !== 'Verified')
   return { recommended, optional, pending, verified: recommended.length - pending.length }
 }
 
-const UNIVERSAL_RUNTIME_IDS = new Set(['agility', 'sdl', 'fsr', 'xess'])
-
-/** Launcher-facing Radeon plan: no legacy RTX-only downloads are surfaced. */
 export function radeonRuntimePlan(packages: Package[], selected: Selection) {
-  const plan = runtimePlan(packages, undefined, selected)
-  const recommended = plan.recommended.filter(pkg => UNIVERSAL_RUNTIME_IDS.has(pkg.id))
-  const optional = plan.optional.filter(pkg => UNIVERSAL_RUNTIME_IDS.has(pkg.id))
-  const pending = recommended.filter(pkg => pkg.status !== 'Verified')
-  return { recommended, optional, pending, verified: recommended.length - pending.length }
+  return runtimePlan(packages, undefined, selected)
 }

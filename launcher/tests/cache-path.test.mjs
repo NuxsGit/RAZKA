@@ -290,11 +290,11 @@ test('launch waits for the latest cache folder or cancels if it fails or changes
   }
 })
 
-test('Apply NV Profile needs only the executable even after a rejected cache edit', async () => {
+test('Play never starts after a rejected cache edit', async () => {
   const s = fixture()
   s.press('bad')
   s.checks[0].reject('invalid path')
   await tick()
-  await s.launchProcess('profile')
-  assert.equal(s.started.length, 1)
+  await s.launchProcess('play')
+  assert.equal(s.started.length, 0)
 })
