@@ -1834,6 +1834,35 @@ mod tests {
         assert!(format!("{err:#}").contains("Key bindings file"));
     }
 
+    /// These overrides pass through unless the user explicitly selects a mode.
+    const OPTIONAL_OVERRIDES: &[&str] = &["LARP_D3D12_DRED", "LARP_DUALSENSE", "LARP_DS_SDL"];
+
+    /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key
+    /// added there without a matching managed-env contract fails this test.
+    fn prepare_command_literal_keys() -> Vec<String> {
+        let source = include_str!("process.rs");
+        let start = source
+            .find("fn prepare_command(")
+            .expect("prepare_command in process.rs");
+        let mut keys = Vec::new();
+        let mut closed = false;
+        for line in source[start..].lines() {
+            if line.trim_end() == "}" {
+                closed = true;
+                break;
+            }
+            let mut rest = line;
+            while let Some(at) = rest.find("\"LARP_") {
+                let tail = &rest[at + 1..];
+                let end = tail.find('"').expect("closing quote");
+                keys.push(tail[..end].to_owned());
+                rest = &tail[end + 1..];
+            }
+        }
+        assert!(closed, "end of prepare_command");
+        keys
+    }
+
     #[test]
     fn every_key_prepare_command_sets_is_managed() {
         let literals = prepare_command_literal_keys();
