@@ -1,0 +1,110 @@
+name: Publish Mirror
+
+# Publishes an already-released stable GitHub tag to the Forgejo mirror on
+# git.gtahub.st that the launcher's updater uses when GitHub is unreachable.
+# Requires the GTAHUB_TOKEN Actions secret (Forgejo "repository: Read and
+# write" token); the secret is only ever sent to git.gtahub.st as a header and
+# is never printed or stored in a git remote.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable tag already published on GitHub (e.g. v0.26.2)
+        required: true
+        type: string
+      owner:
+        description: Forgejo owner on git.gtahub.st
+        required: true
+        default: 'skuza'
+        type: string
+      repo:
+        description: Forgejo repository on git.gtahub.st
+        required: true
+        default: 'vodka'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-mirror-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  COREPACK_ENABLE_AUTO_PIN: '0'
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  mirror:
+    name: Mirror ${{ inputs.tag }} to git.gtahub.st
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout main with full history and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      # All ${{ }} values reach PowerShell through env:, never interpolated
+      # into run: (script-injection guard for dispatch inputs).
+      - name: Verify inputs & download the GitHub release artifacts
+        env:
+          GTAHUB_TOKEN: ${{ secrets.GTAHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_OWNER: ${{ inputs.owner }}
+          INPUT_REPO: ${{ inputs.repo }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:GTAHUB_TOKEN)) {
+            Write-Host '::error title=MIRROR_TOKEN_MISSING::Configure the GTAHUB_TOKEN Actions secret (Forgejo token, repository Read and write) in this repository Settings > Secrets and variables > Actions, then re-run Publish Mirror.'
+            exit 1
+          }
+          $tag = $env:INPUT_TAG.Trim()
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Only stable vX.Y.Z tags are mirrored (got '$tag')." }
+          if ($env:INPUT_OWNER -notmatch '^[A-Za-z0-9_.-]+$' -or $env:INPUT_REPO -notmatch '^[A-Za-z0-9_.-]+$') {
+            throw 'Invalid mirror owner or repository.'
+          }
+          gh release download $tag --repo $env:SOURCE_REPO --dir dist --clobber `
+            --pattern 'vodka-win64.zip' `
+            --pattern "razka-$tag-win64.zip" `
+            --pattern "RAZKA-$tag-Setup.exe" `
+            --pattern 'SHA256SUMS.txt'
+          if ($LASTEXITCODE -ne 0) { throw "Could not download $tag assets from $env:SOURCE_REPO." }
+          foreach ($f in Get-ChildItem -LiteralPath dist -File) {
+            Write-Host ("{0}  {1} bytes" -f $f.Name, $f.Length)
+          }
+
+      - name: Push code & tags and publish the mirrored release
+        env:
+          GTAHUB_TOKEN: ${{ secrets.GTAHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_OWNER: ${{ inputs.owner }}
+          INPUT_REPO: ${{ inputs.repo }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $output = (& pwsh -NoProfile -File scripts/publish-mirror.ps1 `
+              -Tag $env:INPUT_TAG -Dist dist `
+              -Owner $env:INPUT_OWNER -Repo $env:INPUT_REPO `
+              -SourceRepo $env:SOURCE_REPO 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          # Defence in depth: never let a credential reach logs or annotations.
+          if (-not [string]::IsNullOrWhiteSpace($env:GTAHUB_TOKEN)) {
+            $output = $output.Replace($env:GTAHUB_TOKEN, '***')
+          }
+          Write-Host $output
+          $esc = ($output.Trim() -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A')
+          if ($esc.Length -gt 6000) { $esc = $esc.Substring($esc.Length - 6000) }
+          if ($code -ne 0) {
+            Write-Host "::error title=MIRROR_FAILED::$esc"
+            exit 1
+          }
+          Write-Host "::notice title=MIRROR_RESULT::$esc"
