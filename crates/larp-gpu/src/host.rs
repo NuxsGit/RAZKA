@@ -14457,51 +14457,25 @@ impl HostList {
         }
         let at = *used;
         *used += room;
-        // Read as a constant buffer (a root view) and through a raw view (a
-        // table's constants): every read state a shader's buffer takes on this
-        // command list type (Issue #206: omit PIXEL_SHADER_RESOURCE on COMPUTE).
-        let constants = if self.compute {
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-        } else {
-            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-                | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
-        };
         self.note_gpu_work();
+        crate::barriers::card_copy_before(self, Some(&shadow.buffer), buffer, *readable);
         // SAFETY: an open list; both buffers are live and the ranges inside
         // them (checked above).
         unsafe {
-            if *readable {
-                self.list.ResourceBarrier(&[transition(
-                    buffer,
-                    constants,
-                    D3D12_RESOURCE_STATE_COPY_DEST,
-                )]);
-            }
-            // What shaders of this list wrote to the copy before, first.
-            self.list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
-                Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-                ..Default::default()
-            }]);
             self.list
                 .CopyBufferRegion(buffer, at, &shadow.buffer, offset, len);
-            self.list.ResourceBarrier(&[transition(
-                buffer,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                constants,
-            )]);
-            *readable = true;
-            self.card_reads
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((
-                    std::ptr::from_ref(shadow) as usize,
-                    address as usize,
-                    (address + len) as usize,
-                ));
-            Some((buffer.clone(), at))
         }
+        crate::barriers::card_copy_after(self, Some(&shadow.buffer), buffer);
+        *readable = true;
+        self.card_reads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((
+                std::ptr::from_ref(shadow) as usize,
+                address as usize,
+                (address + len) as usize,
+            ));
+        Some((buffer.clone(), at))
     }
 
     /// [`copy_late`], at a title buffer copy the submission's plan takes to
