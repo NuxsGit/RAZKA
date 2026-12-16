@@ -1,6 +1,6 @@
 # Audit de la feuille de route RDNA — état initial
 
-Audit **préliminaire**, non exhaustif, du checkout `arena/323a591e-razka` (décembre 2026). Aucun changement GPU n'a été effectué pendant cet audit. Les statuts décrivent les preuves trouvées dans le dépôt, pas une validation matérielle. « À faire » signifie non réalisé, et ne doit pas être confondu avec un stub implémenté. Les lignes groupent tous les sous-points de la demande ; elles demandent une revue détaillée avant implémentation.
+Audit **préliminaire**, non exhaustif, du checkout `arena/323a591e-razka` (décembre 2026). La cible prioritaire est Windows natif (D3D12, Adrenalin, amdxc64) ; la version Linux reste prise en charge sans changement de ses scripts. Les statuts décrivent les preuves trouvées dans le dépôt, pas une validation matérielle. « À faire » signifie non réalisé, et ne doit pas être confondu avec un stub implémenté. Les lignes groupent tous les sous-points de la demande ; elles demandent une revue détaillée avant implémentation.
 
 ## Architecture et limites
 
@@ -11,13 +11,13 @@ Audit **préliminaire**, non exhaustif, du checkout `arena/323a591e-razka` (déc
 
 ## Checklist phases 1–7
 
-Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le code ; `[PARTIEL]` = seulement une partie ou un mécanisme voisin ; `[MANQUANT]` = demandé non identifié dans le dépôt, ce qui n'exclut pas un mécanisme externe du pilote. Statut final : aucun point partiel/manquant n'a été livré ; ils restent **À FAIRE**. L'état final ne prétend donc pas être un des statuts de complétion demandés.
+Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le code ; `[PARTIEL]` = seulement une partie ou un mécanisme voisin ; `[MANQUANT]` = demandé non identifié dans le dépôt, ce qui n'exclut pas un mécanisme externe du pilote. Statut final : hors le cap de workers non compilé du point 3, les points partiels/manquants restent **À FAIRE**. L'état final ne prétend donc pas être un des statuts de complétion demandés.
 
 | # | Point | Initial | Final | Éléments / limites |
 |---|---|---|---|---|
 | 1 | Handle de size query limité aux buffers | DÉJÀ PRÉSENT | DÉJÀ PRÉSENT | `crates/larp-shader/src/emit/lower.rs`, `size_view_handle` ; validation GPU à faire |
 | 2 | PLAIN_INTS et inversion AST | PARTIEL | À FAIRE | `crates/larp-shader/src/emit/lower.rs`, `emit/mod.rs` ; couverture complète des réécritures à vérifier |
-| 3 | Switches AMD, wave, heap, workers, glass | PARTIEL | À FAIRE | `emit/mod.rs`, `descriptor/host.rs`, `pipeline/make.rs` : switches et limite heap existent ; wave tuning pas vérifié ; cap workers 8 non universel ; glass dépend de l'appareil, pas systématiquement désactivé |
+| 3 | Switches AMD, wave, heap, workers, glass | PARTIEL | PARTIEL — NON COMPILÉ | `emit/mod.rs`, `descriptor/host.rs`, `pipeline/make.rs` : cap de 8 workers AMD étendu aux overrides explicites sous flag opt-in, tests Rust ajoutés mais non exécutés ; wave tuning non vérifié ; glass dépend de l’appareil |
 | 4 | Guards GPU RT et mesh | PARTIEL | À FAIRE | `crates/larp-gpu/src/indirect.rs`, `draw.rs` : guard RT opt-in ; guard mesh demandé non identifié |
 | 5 | Ring upload persistant ReBAR | PARTIEL | À FAIRE | `crates/larp-gpu/src/hostmem.rs`, `heaps.rs` ; contrat ring/ReBAR demandé non établi |
 | 6 | Hiérarchie descriptor heap/buffer/sets Vulkan | MANQUANT | À FAIRE | Backend Vulkan externe ; `crates/larp-gpu/src/descriptor/` utilise D3D12 |
@@ -61,15 +61,32 @@ Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le c
 | 44 | Profils console et Zen 5 AVX-512 | PARTIEL | À FAIRE | `apps/larp`, `launcher/src-tauri/src/config.rs` : profils ; `Cargo.toml` : release-native explicite ; autodétection/binaire AVX-512 non établi |
 | 45 | Preflight Mesa et extensions | PARTIEL | À FAIRE | `linux/setup.sh`, `launcher/src-tauri/src/pcsetup.rs` : contrôles partiels ; pas d'inventaire complet des extensions demandé |
 
-## Changements par phase
+## État des ajouts et dépendances
 
-- Phase 0 : ce journal d'audit préliminaire uniquement. Aucune fonctionnalité des phases 1–7 n'a été implémentée, aucun stub ni flag nouveau n'a été ajouté. L'audit intégral reste à poursuivre. L'identifiant du commit est consultable avec `git log -- NIGHTLY_CHANGELOG.md`.
+### Implémenté et testé
+
+- Ce journal d'audit ; aucun changement au wrapper Linux. Les tests simulés Linux et les tests/build du launcher réussissent, mais ne valident pas les changements GPU.
+
+### Implémenté mais non compilé
+
+- Phase 1, point 3 : `crates/larp-gpu/src/pipeline/make.rs` plafonne à 8 les workers AMD avec `RAZKA_AMD_WORKER_CAP=1`, même lorsqu'un override explicite (`LARP_PIPELINE_WORKERS`, `LARP_PRELOAD_THREADS` ou `LARP_PRELOAD_CPU`) demande davantage, et journalise le plafonnement. Les autres vendeurs et les valeurs jusqu'à 8 restent inchangés. Tests unitaires ajoutés mais **non exécutés** faute de toolchain Rust ; la validation Windows et les mesures de performance restent indispensables. Ce cap limite les workers de la file, pas nécessairement toute compilation simultanée sur les threads du titre. Sans ce flag le comportement existant est préservé.
+- Le reste des phases 1–7 et l'audit intégral restent à faire ; aucun bénéfice en jeu ni correction de crash n'est démontré.
+
+### Dépendances externes
+
+- Linux : Wine/Proton, vkd3d-proton et Mesa RADV ; tests du wrapper à préserver. Le cap commun au runtime D3D12 peut également s'appliquer sous Wine si l'adaptateur est identifié comme AMD.
+- Windows : Agility SDK, pilote Adrenalin et compilateur `amdxc64.dll` ; build et validation réels sur RX 9060 XT nécessaires.
+
+### Commits et fichiers
+
+- Phase 0 : `NIGHTLY_CHANGELOG.md` (identifiant via `git log -- NIGHTLY_CHANGELOG.md`).
+- Phase 1 : `crates/larp-gpu/src/pipeline/make.rs` et mise à jour de ce journal (identifiant via `git log -- crates/larp-gpu/src/pipeline/make.rs`).
 
 ## Tests effectués
 
 - `npm test` dans `launcher/` : 88/88 réussis ; `npm run build` : TypeScript et Vite réussis.
 - `bash linux/tests/launcher.sh` : réussi ; tests de wrappers avec outils simulés, **pas** une compilation ou un rendu réel.
-- `cargo test --locked --offline -p larp-shader` : impossible, `cargo` absent du PATH.
+- `cargo test --locked --offline -p larp-shader` et `cargo test --locked --offline -p larp-gpu amd_pipeline_exceptions_are_narrow_and_overridable` : impossibles, `cargo` absent du PATH.
 - `bash linux/build.sh --check-deps` : échec, `rustup` absent. Aucun build runtime Windows/Linux et aucun test GPU réel réalisés pendant cet audit.
 
 ## Tests matériels RX 9060 XT à effectuer
@@ -83,4 +100,4 @@ Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le c
 
 ### Variables existantes à examiner (non exhaustif)
 
-`LARP_THIN_TRACE_MS`, `LARP_PSO_BIND_TRACE_US` : traces de timing ; consulter leurs parseurs pour unités et valeurs. `LARP_GUARD_RT_DISPATCH=1` active le guard RT expérimental ; `LARP_UNCAPPED_VIEWS=1` est un opt-in potentiellement dangereux sur AMD ; `LARP_AMD_GLASS_PREPASS=1` force la pré-passe. `LARP_PLAIN_INTS`, `LARP_BVH_FENCES`, `LARP_HEAP_FIRST_LANE`, `LARP_COHERENT_VIEWS`, `LARP_NO_LIVE_QUADS`, `LARP_KILLS_GO_ON` sont définis dans `crates/larp-shader/src/emit/mod.rs` ; vérifier leurs règles exactes avant expérimentation. `LARP_PIPELINE_WORKERS` et `LARP_IN_WORLD_PIPELINE_WORKERS` influencent la compilation ; noter les valeurs dans les mesures. Ne pas supposer que `FRAMETIMES`, `LARP_PIPELINE_TRACE`, `LARP_PREPARE_ONLY`, `LARP_PREPARE_SAVE` ou `LARP_GUARD_MESH_INDIRECT` fonctionnent : ils n'ont pas été trouvés.
+`LARP_THIN_TRACE_MS`, `LARP_PSO_BIND_TRACE_US` : traces de timing ; consulter leurs parseurs pour unités et valeurs. `LARP_GUARD_RT_DISPATCH=1` active le guard RT expérimental ; `LARP_UNCAPPED_VIEWS=1` est un opt-in potentiellement dangereux sur AMD ; `LARP_AMD_GLASS_PREPASS=1` force la pré-passe. `LARP_PLAIN_INTS`, `LARP_BVH_FENCES`, `LARP_HEAP_FIRST_LANE`, `LARP_COHERENT_VIEWS`, `LARP_NO_LIVE_QUADS`, `LARP_KILLS_GO_ON` sont définis dans `crates/larp-shader/src/emit/mod.rs` ; vérifier leurs règles exactes avant expérimentation. `RAZKA_AMD_WORKER_CAP=1` est un flag expérimental non compilé, à ne tester qu’après validation ; `LARP_PIPELINE_WORKERS` et `LARP_IN_WORLD_PIPELINE_WORKERS` influencent la compilation ; noter les valeurs dans les mesures. Ne pas supposer que `FRAMETIMES`, `LARP_PIPELINE_TRACE`, `LARP_PREPARE_ONLY`, `LARP_PREPARE_SAVE` ou `LARP_GUARD_MESH_INDIRECT` fonctionnent : ils n'ont pas été trouvés.
