@@ -348,8 +348,3 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     );
     Ok(game.into_iter().collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-}
