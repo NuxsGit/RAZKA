@@ -244,7 +244,9 @@ pub const MAX_FPS: u32 = 240;
 /// above the console contract are capped; unknown/invalid rates retain the
 /// historical 60 Hz fallback.
 fn console_refresh_hz(observed: Option<u32>) -> u32 {
-    observed.filter(|&hz| hz > 1).map_or(60, |hz| hz.min(MAX_FPS))
+    observed
+        .filter(|&hz| hz > 1)
+        .map_or(60, |hz| hz.min(MAX_FPS))
 }
 
 /// Current primary Windows display frequency. A 240 Hz desktop therefore
@@ -252,7 +254,9 @@ fn console_refresh_hz(observed: Option<u32>) -> u32 {
 /// slower monitor can present more refreshes than its panel supports.
 #[cfg(windows)]
 fn host_refresh_hz() -> Option<u32> {
-    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+    };
     let mut mode = DEVMODEW {
         dmSize: size_of::<DEVMODEW>() as u16,
         ..Default::default()

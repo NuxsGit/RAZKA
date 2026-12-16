@@ -31,9 +31,8 @@ pub mod copyback;
 mod copystat;
 mod cullfirst;
 mod detile_gpu;
-pub mod upscaler;
-pub mod framegen;
 pub mod ffx;
+pub mod framegen;
 pub mod framewaits;
 pub mod fsr;
 mod fsrfg;
@@ -67,6 +66,7 @@ mod submitzones;
 #[cfg(feature = "diagnostics")]
 pub mod tableslots;
 mod texheap;
+pub mod upscaler;
 /// The diagnostics build's counting allocator, for the binary to wrap its
 /// own in.
 #[cfg(feature = "diagnostics")]

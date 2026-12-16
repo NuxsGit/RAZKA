@@ -94,7 +94,9 @@ fn describe(mode: Mode) -> String {
     match mode {
         Mode::Off => "off, the title's own bias".into(),
         Mode::Auto => "auto, AMD FSR log2(render/display) with upscaler on, else 0".into(),
-        Mode::AutoSoft => "auto-soft (legacy alias), AMD FSR log2(render/display) with upscaler on, else 0".into(),
+        Mode::AutoSoft => {
+            "auto-soft (legacy alias), AMD FSR log2(render/display) with upscaler on, else 0".into()
+        }
         Mode::Offset(v) => format!("offset {v:+.3}"),
     }
 }

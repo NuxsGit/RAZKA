@@ -767,7 +767,11 @@ pub fn status() -> String {
         return format!("{} failed: {why}.", mode().label());
     }
     if upscaler == crate::upscaler::FSR && LAST_UPSCALED.load(Relaxed) != 0 {
-        let space = if HDR.load(Relaxed) { "linear HDR" } else { "SDR" };
+        let space = if HDR.load(Relaxed) {
+            "linear HDR"
+        } else {
+            "SDR"
+        };
         return format!("{} on FSR's picture ({space}).", mode().label());
     }
     if upscaler == crate::upscaler::FSR {

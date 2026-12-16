@@ -326,7 +326,10 @@ pub(crate) fn expected(key: &str) -> Option<String> {
 pub(crate) fn note(key: &str, name: Option<String>) {
     let Some(loaded) = MANIFEST.get() else { return };
     let mut state = state(loaded);
-    if name.as_deref().is_some_and(|name| note_into(&mut state.entries, key, name)) {
+    if name
+        .as_deref()
+        .is_some_and(|name| note_into(&mut state.entries, key, name))
+    {
         state.dirty = true;
     }
 }
@@ -737,40 +740,40 @@ mod tests {
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
-    "LARP_UPLOAD_ARENA_SHARED",
-    "LARP_UPLOAD_ARENA_AHEAD",
-    "LARP_HEAP_GROW_ONE",
-    "LARP_UPLOAD_HEAP_RETAIN",
-    "LARP_ASYNC_RESIDENT",
-    "LARP_MIPS_READ_POOL",
-    "LARP_TEXTURE_ALLOC_INFO_CACHE",
-    "LARP_TEXHEAP_FAST_SEARCH",
-    "LARP_PRELOAD",
-    "LARP_PRELOAD_FLUSH_S",
-    "LARP_KEEP_GRAPHICS_PIPELINES",
-    "LARP_KEEP_DRAWN_PIPELINES",
-    "LARP_KEEP_WORLD_LOAD",
-    "LARP_QUAD_PREWARM",
-    "LARP_QUAD_VARIANT_WAIT",
-    "LARP_PIPELINE_BLOBS_MEMORY_MB",
-    "LARP_PIPELINE_WAIT_MS",
-    "LARP_PIPELINE_HOLD_PRIORITY",
-    "LARP_WORKER_STACK_MB",
-    "LARP_LOG",
-    "LARP_LOG_FILE",
-    "LARP_CARD_TIMES",
-    "LARP_WARM_MANIFEST",
-    "LARP_HIDE_PIPELINE_BANNER",
-    "LARP_GAME_LANGUAGE",
-    "LARP_WEATHER_FIX",
-    "LARP_VSYNC",
-    "LARP_NO_TEARING",
+            "LARP_UPLOAD_ARENA_SHARED",
+            "LARP_UPLOAD_ARENA_AHEAD",
+            "LARP_HEAP_GROW_ONE",
+            "LARP_UPLOAD_HEAP_RETAIN",
+            "LARP_ASYNC_RESIDENT",
+            "LARP_MIPS_READ_POOL",
+            "LARP_TEXTURE_ALLOC_INFO_CACHE",
+            "LARP_TEXHEAP_FAST_SEARCH",
+            "LARP_PRELOAD",
+            "LARP_PRELOAD_FLUSH_S",
+            "LARP_KEEP_GRAPHICS_PIPELINES",
+            "LARP_KEEP_DRAWN_PIPELINES",
+            "LARP_KEEP_WORLD_LOAD",
+            "LARP_QUAD_PREWARM",
+            "LARP_QUAD_VARIANT_WAIT",
+            "LARP_PIPELINE_BLOBS_MEMORY_MB",
+            "LARP_PIPELINE_WAIT_MS",
+            "LARP_PIPELINE_HOLD_PRIORITY",
+            "LARP_WORKER_STACK_MB",
+            "LARP_LOG",
+            "LARP_LOG_FILE",
+            "LARP_CARD_TIMES",
+            "LARP_WARM_MANIFEST",
+            "LARP_HIDE_PIPELINE_BANNER",
+            "LARP_GAME_LANGUAGE",
+            "LARP_WEATHER_FIX",
+            "LARP_VSYNC",
+            "LARP_NO_TEARING",
             "larp_log",
             "PATH",
             "LARPX",
-    "LARP_SHADER_REPLACE",
+            "LARP_SHADER_REPLACE",
             "VKD3D_CONFIG",
-    "LARP_PRELOADX",
+            "LARP_PRELOADX",
             "Larp_Pipeline_Blobs",
         ];
         let env = blob_env(
@@ -802,60 +805,60 @@ mod tests {
             decode(&bytes, &changed.identity())
         };
         for key in [
-    "LARP_NO_TEARING",
-    "LARP_PERF_OVERLAY",
-    "LARP_THROTTLE_COMPILER",
-    "LARP_COMPILER_PRIO",
-    "LARP_FSR_PATH",
-    "LARP_FSR_VERSION",
-    "LARP_UPSCALER",
-    "LARP_UPSCALER_SCALE",
-    "LARP_SHARPENING",
-    "LARP_SHARPENER",
-    "LARP_FRAME_GENERATION",
-    "LARP_FRAME_GENERATOR",
-    "LARP_PANEL_SCALE",
-    "LARP_OVERLAY_THEME",
+            "LARP_NO_TEARING",
+            "LARP_PERF_OVERLAY",
+            "LARP_THROTTLE_COMPILER",
+            "LARP_COMPILER_PRIO",
+            "LARP_FSR_PATH",
+            "LARP_FSR_VERSION",
+            "LARP_UPSCALER",
+            "LARP_UPSCALER_SCALE",
+            "LARP_SHARPENING",
+            "LARP_SHARPENER",
+            "LARP_FRAME_GENERATION",
+            "LARP_FRAME_GENERATOR",
+            "LARP_PANEL_SCALE",
+            "LARP_OVERLAY_THEME",
             "Larp_Input_Script",
-    "LARP_PROMPTS",
-    "LARP_MNK_BINDINGS",
-    "LARP_DS_TRIGGERS",
-    "LARP_DS_TRIGGER_STRENGTH",
-    "LARP_DS_TRIGGER_RUMBLE",
-    "LARP_DS_HAPTICS",
-    "LARP_DS_LIGHTBAR",
-    "LARP_DS_TOUCHPAD",
-    "LARP_DS_SDL",
-    "LARP_OWNED",
-    "LARP_DSTORAGE_CACHE_GB",
-    "LARP_SUBRENDER_WORKERS",
-    "LARP_ASYNC_COMPUTE",
-    "LARP_HOST_RAM_FLOOR_MB",
-    "LARP_DATA_DIR",
-    "LARP_TILES_AFTER_COPIES",
-    "LARP_COMPILER_GUARD",
-    "LARP_THIN_THREADS",
-    "LARP_THIN_EARLY_PRIORITY",
-    "LARP_THIN_LARGEST_FIRST",
-    "LARP_THIN_TRACE_MS",
-    "LARP_KEEP_MIN_FREE_MB",
-    "LARP_INFLATE_CACHE_MB",
-    "LARP_INFLATE_STATS",
-    "LARP_ARENA_KEEP",
-    "LARP_PSO_BIND_TRACE_US",
-    "LARP_PSO_PREBIND",
+            "LARP_PROMPTS",
+            "LARP_MNK_BINDINGS",
+            "LARP_DS_TRIGGERS",
+            "LARP_DS_TRIGGER_STRENGTH",
+            "LARP_DS_TRIGGER_RUMBLE",
+            "LARP_DS_HAPTICS",
+            "LARP_DS_LIGHTBAR",
+            "LARP_DS_TOUCHPAD",
+            "LARP_DS_SDL",
+            "LARP_OWNED",
+            "LARP_DSTORAGE_CACHE_GB",
+            "LARP_SUBRENDER_WORKERS",
+            "LARP_ASYNC_COMPUTE",
+            "LARP_HOST_RAM_FLOOR_MB",
+            "LARP_DATA_DIR",
+            "LARP_TILES_AFTER_COPIES",
+            "LARP_COMPILER_GUARD",
+            "LARP_THIN_THREADS",
+            "LARP_THIN_EARLY_PRIORITY",
+            "LARP_THIN_LARGEST_FIRST",
+            "LARP_THIN_TRACE_MS",
+            "LARP_KEEP_MIN_FREE_MB",
+            "LARP_INFLATE_CACHE_MB",
+            "LARP_INFLATE_STATS",
+            "LARP_ARENA_KEEP",
+            "LARP_PSO_BIND_TRACE_US",
+            "LARP_PSO_PREBIND",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
         }
         for key in [
-    "LARP_INPUT_SCRIPT_2",
-    "LARP_DS_UNKNOWN",
-    "LARP_MIP_BIAS",
-    "LARP_SHADER_REPLACE",
-    "LARP_FRAME_WARP",
-    "LARP_RT",
-    "LARP_AMD_GLASS_PREPASS",
+            "LARP_INPUT_SCRIPT_2",
+            "LARP_DS_UNKNOWN",
+            "LARP_MIP_BIAS",
+            "LARP_SHADER_REPLACE",
+            "LARP_FRAME_WARP",
+            "LARP_RT",
+            "LARP_AMD_GLASS_PREPASS",
             "VKD3D_CONFIG",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
@@ -971,7 +974,10 @@ mod tests {
         let mut entries = Entries::new();
         assert!(note_into(&mut entries, key, name));
         assert!(!note_into(&mut entries, key, "not hex"));
-        assert_eq!(entries.get(&hex16(key).unwrap()), Some(&hex16(name).unwrap()));
+        assert_eq!(
+            entries.get(&hex16(key).unwrap()),
+            Some(&hex16(name).unwrap())
+        );
     }
 
     #[test]

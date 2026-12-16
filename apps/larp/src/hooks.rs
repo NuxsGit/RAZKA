@@ -1470,7 +1470,9 @@ extern "system" fn frame_token_posting(token: u64) -> u64 {
 pub fn frame_begin(blake3_hex: &str, base: usize) {
     let function = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.post_frame_token);
     let Some(f) = function else {
-        tracing::warn!("hook: none for this build (frame_post_frame_token): an upscaler change waits for the next start");
+        tracing::warn!(
+            "hook: none for this build (frame_post_frame_token): an upscaler change waits for the next start"
+        );
         return;
     };
     // SAFETY: hook table matches this exact mapped image; title threads are not running.

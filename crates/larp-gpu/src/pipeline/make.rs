@@ -2484,12 +2484,16 @@ fn sync_driver_compiler_priority(bulk: bool) {
         };
         use windows_sys::Win32::System::Threading::{
             GetCurrentProcessId, OpenThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-            THREAD_PRIORITY_NORMAL, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_LIMITED_INFORMATION,
+            THREAD_PRIORITY_NORMAL, THREAD_QUERY_LIMITED_INFORMATION,
+            THREAD_SET_LIMITED_INFORMATION,
         };
 
         #[link(name = "kernelbase", kind = "raw-dylib")]
         unsafe extern "system" {
-            fn GetThreadDescription(thread: *mut core::ffi::c_void, description: *mut *mut u16) -> i32;
+            fn GetThreadDescription(
+                thread: *mut core::ffi::c_void,
+                description: *mut *mut u16,
+            ) -> i32;
         }
 
         static LAST_STATE: AtomicU8 = AtomicU8::new(u8::MAX);
@@ -2515,11 +2519,27 @@ fn sync_driver_compiler_priority(bulk: bool) {
         let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
         entry.dwSize = size_of::<THREADENTRY32>() as u32;
         const PREFIX: &[u16] = &[
-            b'D' as u16, b'3' as u16, b'D' as u16, b' ' as u16,
-            b'B' as u16, b'a' as u16, b'c' as u16, b'k' as u16,
-            b'g' as u16, b'r' as u16, b'o' as u16, b'u' as u16,
-            b'n' as u16, b'd' as u16, b' ' as u16, b'T' as u16,
-            b'h' as u16, b'r' as u16, b'e' as u16, b'a' as u16, b'd' as u16,
+            b'D' as u16,
+            b'3' as u16,
+            b'D' as u16,
+            b' ' as u16,
+            b'B' as u16,
+            b'a' as u16,
+            b'c' as u16,
+            b'k' as u16,
+            b'g' as u16,
+            b'r' as u16,
+            b'o' as u16,
+            b'u' as u16,
+            b'n' as u16,
+            b'd' as u16,
+            b' ' as u16,
+            b'T' as u16,
+            b'h' as u16,
+            b'r' as u16,
+            b'e' as u16,
+            b'a' as u16,
+            b'd' as u16,
         ];
         if unsafe { Thread32First(snap, &mut entry) } != 0 {
             loop {
@@ -2565,7 +2585,11 @@ fn sync_driver_compiler_priority(bulk: bool) {
                 .map(|p| p.clamp(-15, 0))
                 .unwrap_or(THREAD_PRIORITY_BELOW_NORMAL)
         });
-        let priority = if bulk { THREAD_PRIORITY_NORMAL } else { in_game };
+        let priority = if bulk {
+            THREAD_PRIORITY_NORMAL
+        } else {
+            in_game
+        };
         let mut changed = 0usize;
         for tid in targets {
             let h = unsafe { OpenThread(THREAD_SET_LIMITED_INFORMATION, 0, tid) };

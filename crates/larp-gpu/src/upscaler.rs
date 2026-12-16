@@ -10,10 +10,10 @@
 //! thread, so every render target and the FSR context are rebuilt together.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 #[cfg(feature = "diagnostics")]
 use std::sync::Mutex;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
@@ -175,9 +175,7 @@ pub fn not_used(why: &str) {
 }
 
 pub fn live() -> bool {
-    NOT_USED.get().is_none()
-        && RESET_ADDRESS.load(Relaxed) != 0
-        && RENDER_THREAD.load(Relaxed)
+    NOT_USED.get().is_none() && RESET_ADDRESS.load(Relaxed) != 0 && RENDER_THREAD.load(Relaxed)
 }
 
 pub fn status() -> String {
@@ -202,7 +200,11 @@ pub fn status() -> String {
             said.push("Series S native mode unavailable. Using Quality.".to_owned());
         }
         taken => {
-            let selected = if taken == NOT_TAKEN { asked_for() } else { taken };
+            let selected = if taken == NOT_TAKEN {
+                asked_for()
+            } else {
+                taken
+            };
             if upscaler_of(selected) == FSR {
                 said.push(
                     crate::fsr::version()
@@ -346,10 +348,15 @@ static QUERIES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static SIZES: AtomicU64 = AtomicU64::new(0);
 
 fn pack_sizes(sizes: [u32; 4]) -> u64 {
-    if sizes.iter().any(|&side| side == 0 || side > u16::MAX as u32) {
+    if sizes
+        .iter()
+        .any(|&side| side == 0 || side > u16::MAX as u32)
+    {
         return 0;
     }
-    sizes.into_iter().fold(0, |bits, side| (bits << 16) | u64::from(side))
+    sizes
+        .into_iter()
+        .fold(0, |bits, side| (bits << 16) | u64::from(side))
 }
 
 fn unpack_sizes(bits: u64) -> [u32; 4] {
@@ -521,7 +528,11 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
 fn once_unknown(call: &str, kind: u64) {
     static SAID: AtomicBool = AtomicBool::new(false);
     if !SAID.swap(true, Relaxed) {
-        tracing::warn!(call, kind = format_args!("{kind:#x}"), "upscaler: unknown FidelityFX description");
+        tracing::warn!(
+            call,
+            kind = format_args!("{kind:#x}"),
+            "upscaler: unknown FidelityFX description"
+        );
     }
 }
 
@@ -580,7 +591,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let title_list = read::<usize>(desc, 0x10) as This;
     let render: [u32; 2] = [read(desc, 0x178), read(desc, 0x17C)];
     let upscale: [u32; 2] = [read(desc, 0x180), read(desc, 0x184)];
-    SIZES.store(pack_sizes([render[0], render[1], upscale[0], upscale[1]]), Relaxed);
+    SIZES.store(
+        pack_sizes([render[0], render[1], upscale[0], upscale[1]]),
+        Relaxed,
+    );
     if upscale[0] > 0 && render[0] > 0 {
         crate::mip_bias::set_scale(Some(render[0] as f32 / upscale[0] as f32));
     }
@@ -650,7 +664,10 @@ mod tests {
         assert!(native_allowed(Console::SeriesX, FSR, Some((1920, 1080))));
         assert!(!native_allowed(Console::SeriesS, FSR, Some((1920, 1080))));
         assert_eq!(resolved_scale(1.0, Console::SeriesX, FSR, None), 1.0);
-        assert_eq!(resolved_scale(1.0, Console::SeriesS, FSR, Some((1920, 1080))), QUALITY);
+        assert_eq!(
+            resolved_scale(1.0, Console::SeriesS, FSR, Some((1920, 1080))),
+            QUALITY
+        );
         assert_eq!(resolved_scale(1.0, Console::SeriesS, OWN, None), QUALITY);
     }
 

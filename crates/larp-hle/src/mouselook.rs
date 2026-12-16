@@ -452,7 +452,7 @@ fn take_delta(block: usize, engine_ms: u32, _scale: [f32; 2]) -> (i32, i32) {
     }
     let Some((dx, dy)) = RAW_DELTA.take(last, now) else {
         *latch = (0, 0, 0, 0, 0);
-            return (0, 0);
+        return (0, 0);
     };
     // Only a fresh drain advances the watermark. A second camera can reuse
     // this latch while new raw packets are already queued for the next tick.

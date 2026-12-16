@@ -122,8 +122,14 @@ LARP_FSR_PATH='/run/media/deck/External Drive/fsr' LARP_DLSS_PATH='C:\native\dls
     LARP_MNK_BINDINGS="$scratch/my keys.ini" bash "$run" --config
 grep -Fxq 'Z:\run\media\deck\External Drive\fsr' "$RECORD.paths"
 # Retired proprietary runtime overrides must not reach the Windows process.
-! grep -Fq 'dlss' "$RECORD.paths"
-! grep -Fq 'LARP_DLSS_PATH' "$RECORD.env"
+if grep -Fq 'dlss' "$RECORD.paths"; then
+    echo 'retired DLSS path reached the Windows process' >&2
+    exit 1
+fi
+if grep -Fq 'LARP_DLSS_PATH' "$RECORD.env"; then
+    echo 'retired DLSS override reached the Windows environment' >&2
+    exit 1
+fi
 grep -Fxq "Z:${scratch//\//\\}\\my keys.ini" "$RECORD.paths"
 grep -Fq '/run/media/deck/External Drive/fsr' "$RECORD.env"
 

@@ -82,9 +82,7 @@ impl Opt {
                 if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale)
                     && !larp_gpu::upscaler::live() =>
             {
-                When::Start(
-                    "AMD FSR is not ready, or no hook of the title's frame reset",
-                )
+                When::Start("AMD FSR is not ready, or no hook of the title's frame reset")
             }
             w => w,
         }
@@ -171,7 +169,9 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
         return Some(s.choices.iter().position(|c| c.text == "auto"));
     }
     if s.target == Target::FrameGeneration {
-        let legacy = value.trim().trim_end_matches(|c: char| c.eq_ignore_ascii_case(&'x'));
+        let legacy = value
+            .trim()
+            .trim_end_matches(|c: char| c.eq_ignore_ascii_case(&'x'));
         if let Ok(n) = legacy.parse::<u32>() {
             return match n {
                 0 => Some(Some(0)),
@@ -297,13 +297,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .find(|c| c.text.eq_ignore_ascii_case(t))
                 .map(|c| c.value),
         },
-        Target::ScreenEffect(_) | Target::Hdr => {
-            match text.trim().to_ascii_lowercase().as_str() {
-                "0" | "off" | "false" | "no" => Some(0.0),
-                "1" | "on" | "true" | "yes" => Some(1.0),
-                _ => None,
-            }
-        }
+        Target::ScreenEffect(_) | Target::Hdr => match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" => Some(1.0),
+            _ => None,
+        },
         Target::DisplayMode => match text.trim().to_ascii_lowercase().as_str() {
             "windowed" | "window" | "0" => Some(0.0),
             "borderless"
@@ -1251,7 +1249,13 @@ mod tests {
     #[test]
     fn frame_rate_environment_accepts_240_and_caps_legacy_higher_values() {
         let def = SETTINGS.iter().find(|d| d.key == "frame_rate").unwrap();
-        for (raw, expected) in [("1", 1.0), ("120", 120.0), ("240", 240.0), ("241", 240.0), ("1000", 240.0)] {
+        for (raw, expected) in [
+            ("1", 1.0),
+            ("120", 120.0),
+            ("240", 240.0),
+            ("241", 240.0),
+            ("1000", 240.0),
+        ] {
             assert_eq!(field_env(def, raw), Some(expected));
         }
         for invalid in ["0", "1001", "-1", "off", "bad"] {
@@ -1263,7 +1267,10 @@ mod tests {
 
     #[test]
     fn frame_generation_is_off_or_2x_and_legacy_values_cap_safely() {
-        let def = SETTINGS.iter().find(|d| d.target == Target::FrameGeneration).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::FrameGeneration)
+            .unwrap();
         assert_eq!(def.choices.len(), 2);
         assert_eq!(parse(def, "default"), Some(None));
         for text in ["off", "0"] {
@@ -1353,9 +1360,7 @@ mod tests {
         };
         let row = SETTINGS
             .iter()
-            .filter(|s| {
-                s.page == larp_game::settings::Page::Picture && !s.at_launch()
-            })
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch())
             .position(|s| s.target == Target::PanelScale)
             .unwrap();
         press(TOGGLE);
@@ -1583,6 +1588,4 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), actual);
         fs::remove_dir_all(&root).unwrap();
     }
-
-
 }

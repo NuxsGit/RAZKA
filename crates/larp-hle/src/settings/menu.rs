@@ -136,10 +136,7 @@ pub(super) struct Menu {
 /// at the launch alone.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
     (0..s.opts.len())
-        .filter(|&i| {
-            s.opts[i].def.page == PAGES[page]
-                && !s.opts[i].def.at_launch()
-        })
+        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch())
         .collect()
 }
 
@@ -162,11 +159,15 @@ fn hidden_with(
 ) -> bool {
     let native_hidden = matches!(def.target, Target::UpscalerScale)
         && pick(index).is_some_and(|i| {
-            def.choices.get(i).map_or(true, |choice| choice.value == 1.0 && !native_available)
+            def.choices
+                .get(i)
+                .map_or(true, |choice| choice.value == 1.0 && !native_available)
         });
     let fg_hidden = matches!(def.target, Target::FrameGeneration)
         && pick(index).is_some_and(|i| {
-            def.choices.get(i).map_or(true, |choice| choice.value > f64::from(fg_cap))
+            def.choices
+                .get(i)
+                .map_or(true, |choice| choice.value > f64::from(fg_cap))
         });
     native_hidden || fg_hidden
 }

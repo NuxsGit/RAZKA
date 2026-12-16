@@ -407,8 +407,14 @@ fn upscaler_hooks(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> 
         return Ok(false);
     };
     let imports = [
-        ("ffxCreateContext", upscaler::create_context as *const () as usize),
-        ("ffxDestroyContext", upscaler::destroy_context as *const () as usize),
+        (
+            "ffxCreateContext",
+            upscaler::create_context as *const () as usize,
+        ),
+        (
+            "ffxDestroyContext",
+            upscaler::destroy_context as *const () as usize,
+        ),
         ("ffxDispatch", upscaler::dispatch as *const () as usize),
         ("ffxQuery", upscaler::query as *const () as usize),
     ];

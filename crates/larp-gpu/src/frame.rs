@@ -121,18 +121,31 @@ impl FrameClock {
             return;
         };
         let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
-        let interval = Duration::from_micros(us).max(minimum_interval(crate::framegen::generated_each()));
+        let interval =
+            Duration::from_micros(us).max(minimum_interval(crate::framegen::generated_each()));
         // The title reads the previous value just before committing the
         // changed settings block. Absorb stale requests for four frames (#219).
         self.live = Some((interval, frame.saturating_add(4)));
         self.restart(interval);
-        tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
+        tracing::info!(
+            fps,
+            ?interval,
+            "frame interval: applied live frame_rate setting"
+        );
     }
 
     fn restart(&mut self, interval: Duration) {
         // A new interval starts from now, after the last tick handed out.
-        let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
-        self.timer = Some(Clock { start: Instant::now(), interval, first });
+        let first = LAST
+            .iter()
+            .map(|t| t.load(Ordering::Relaxed))
+            .max()
+            .unwrap_or(0);
+        self.timer = Some(Clock {
+            start: Instant::now(),
+            interval,
+            first,
+        });
     }
 
     fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
@@ -149,7 +162,9 @@ impl FrameClock {
             .flatten()
             .filter(|&fps| fps != 60);
         let interval = match configured_default {
-            Some(fps) => Duration::from_micros((1_000_000u64 + u64::from(fps) / 2) / u64::from(fps)),
+            Some(fps) => {
+                Duration::from_micros((1_000_000u64 + u64::from(fps) / 2) / u64::from(fps))
+            }
             None => match asked_us {
                 0 => SIXTIETH,
                 us => Duration::from_micros(u64::from(us)),
@@ -179,7 +194,11 @@ pub(crate) extern "system" fn set_interval(
         clock.restart(interval);
         interval
     };
-    tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
+    tracing::info!(
+        ?interval,
+        asked_us = length,
+        "frame interval: asked by the title"
+    );
     S_OK
 }
 
@@ -560,24 +579,49 @@ mod tests {
         clock.apply(Some(60), None, 100);
         assert_eq!(clock.effective_interval_us(33_333, 100), SIXTIETH);
         clock.apply(Some(30), None, 100);
-        assert_eq!(clock.effective_interval_us(16_667, 104), Duration::from_micros(33_333));
-        assert_eq!(clock.effective_interval_us(25_000, 105), Duration::from_millis(25));
+        assert_eq!(
+            clock.effective_interval_us(16_667, 104),
+            Duration::from_micros(33_333)
+        );
+        assert_eq!(
+            clock.effective_interval_us(25_000, 105),
+            Duration::from_millis(25)
+        );
     }
 
     #[test]
     fn configured_rates_survive_default_interval_commits_and_stop_at_240() {
-        for (fps, us) in [(30, 33_333), (40, 25_000), (120, 8_333), (144, 6_944), (165, 6_061), (240, 4_167)] {
-            let clock = FrameClock { configured_fps: Some(fps), ..Default::default() };
+        for (fps, us) in [
+            (30, 33_333),
+            (40, 25_000),
+            (120, 8_333),
+            (144, 6_944),
+            (165, 6_061),
+            (240, 4_167),
+        ] {
+            let clock = FrameClock {
+                configured_fps: Some(fps),
+                ..Default::default()
+            };
             assert!(clock.timer.is_none());
-            assert_eq!(clock.effective_interval_us(16_667, 0), Duration::from_micros(us));
-            assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_micros(us));
+            assert_eq!(
+                clock.effective_interval_us(16_667, 0),
+                Duration::from_micros(us)
+            );
+            assert_eq!(
+                clock.effective_interval_us(16_667, 200),
+                Duration::from_micros(us)
+            );
         }
         assert_eq!(bounded_fps(241), Some(240));
         assert_eq!(bounded_fps(u32::MAX), Some(240));
         assert_eq!(bounded_fps(0), None);
         let uncapped = FrameClock::default();
         for asked in [0, 1, 1_000, 4_166] {
-            assert_eq!(uncapped.effective_interval_us(asked, 0), if asked == 0 { SIXTIETH } else { MIN_INTERVAL });
+            assert_eq!(
+                uncapped.effective_interval_us(asked, 0),
+                if asked == 0 { SIXTIETH } else { MIN_INTERVAL }
+            );
         }
     }
 
@@ -586,7 +630,10 @@ mod tests {
         assert_eq!(minimum_interval(0), MIN_INTERVAL);
         assert_eq!(minimum_interval(1), Duration::from_micros(8_334));
         assert_eq!(minimum_interval(3), Duration::from_micros(16_668));
-        assert_eq!(minimum_interval(u32::MAX), MIN_INTERVAL.saturating_mul(u32::MAX));
+        assert_eq!(
+            minimum_interval(u32::MAX),
+            MIN_INTERVAL.saturating_mul(u32::MAX)
+        );
     }
 
     #[test]
@@ -602,7 +649,10 @@ mod tests {
         clock.apply(None, Some(60), 202);
         assert_eq!(clock.configured_fps, None);
         assert_eq!(clock.effective_interval_us(16_667, 202), SIXTIETH);
-        assert_eq!(clock.effective_interval_us(8_333, 207), Duration::from_micros(8_333));
+        assert_eq!(
+            clock.effective_interval_us(8_333, 207),
+            Duration::from_micros(8_333)
+        );
         clock.apply(Some(240), None, 300);
         clock.apply(None, None, 301);
         assert_eq!(clock.configured_fps, None);

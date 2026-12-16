@@ -249,7 +249,9 @@ impl Replacements {
         keys.sort_unstable_by_key(|k| (k.0.0, k.1));
         hash.update(&(keys.len() as u64).to_le_bytes());
         for key in keys {
-            let Some(file) = self.files.get(&key) else { continue };
+            let Some(file) = self.files.get(&key) else {
+                continue;
+            };
             hash.update(&key.0.0.to_le_bytes());
             hash.update(&(key.1.len() as u64).to_le_bytes());
             hash.update(key.1.as_bytes());

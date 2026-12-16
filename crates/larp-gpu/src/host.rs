@@ -2104,10 +2104,7 @@ fn select_device(usage: HostUse) -> windows::core::Result<SelectedDevice> {
     }))
 }
 
-fn checked_device(
-    adapter: &IDXGIAdapter1,
-    _usage: HostUse,
-) -> windows::core::Result<ID3D12Device> {
+fn checked_device(adapter: &IDXGIAdapter1, _usage: HostUse) -> windows::core::Result<ID3D12Device> {
     // SAFETY: a hardware AMD adapter and feature buffers of the indicated sizes.
     unsafe {
         let mut device: Option<ID3D12Device> = None;
@@ -3392,9 +3389,7 @@ pub(crate) fn heap_kind(resource: &ID3D12Resource) -> String {
 /// Whether host objects are named for DRED or an external crash report.
 pub(crate) fn names_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        dred_hw_on() || std::env::var_os("LARP_NAME_OBJECTS").is_some()
-    })
+    *ON.get_or_init(|| dred_hw_on() || std::env::var_os("LARP_NAME_OBJECTS").is_some())
 }
 
 /// Names a host object for such a report ([`names_on`]).
@@ -17381,18 +17376,19 @@ impl Host {
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
         let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
-        let laid: Vec<crate::framegen::Over> = over.iter().map(|plane| (plane.0, plane.1)).collect();
+        let laid: Vec<crate::framegen::Over> =
+            over.iter().map(|plane| (plane.0, plane.1)).collect();
         let framegen_t0 = std::time::Instant::now();
         let framegen_presented = crate::framegen::present(
-                self,
-                &p.swap_chain,
-                shown,
-                &laid,
-                size,
-                size,
-                format,
-                read_now,
-            );
+            self,
+            &p.swap_chain,
+            shown,
+            &laid,
+            size,
+            size,
+            format,
+            read_now,
+        );
         note_hitch_us(HITCH_FRAMEGEN, framegen_t0.elapsed().as_micros() as u64);
         if framegen_presented {
             p.meter.frame(p.hwnd);
@@ -17905,7 +17901,9 @@ fn leave_dxgi_fullscreen(swap_chain: &IDXGISwapChain3) {
     // SAFETY: the presenter owns the swap chain; windowed mode needs no target.
     match unsafe { swap_chain.SetFullscreenState(false, None) } {
         Ok(()) => tracing::info!("display mode: left DXGI exclusive fullscreen"),
-        Err(e) => tracing::warn!(error = %e, "display mode: could not leave DXGI exclusive fullscreen"),
+        Err(e) => {
+            tracing::warn!(error = %e, "display mode: could not leave DXGI exclusive fullscreen")
+        }
     }
 }
 
@@ -20350,9 +20348,14 @@ mod borderless_tests {
         use super::{AtomicBool, Ordering, exclusive_after_event};
         let pending = AtomicBool::new(false);
         for state in [None, Some(false), Some(true)] {
-            assert!(!exclusive_after_event(&pending, || panic!("unexpected DXGI query")));
+            assert!(!exclusive_after_event(&pending, || panic!(
+                "unexpected DXGI query"
+            )));
             pending.store(true, Ordering::Relaxed);
-            assert_eq!(exclusive_after_event(&pending, || state), state == Some(true));
+            assert_eq!(
+                exclusive_after_event(&pending, || state),
+                state == Some(true)
+            );
             assert!(!pending.load(Ordering::Relaxed));
         }
     }

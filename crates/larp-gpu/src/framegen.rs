@@ -234,8 +234,15 @@ pub fn prepare() -> Vec<String> {
         "frame generation {}; changed in the layer's menu, made at the first present it is on for",
         match start {
             0 => "off at the start".to_owned(),
-            n if n < asked => format!("by FSR at the start, {n} generated to each frame ({}x; asked {}x)", n + 1, asked + 1),
-            n => format!("by FSR at the start, {n} generated to each frame ({}x)", n + 1),
+            n if n < asked => format!(
+                "by FSR at the start, {n} generated to each frame ({}x; asked {}x)",
+                n + 1,
+                asked + 1
+            ),
+            n => format!(
+                "by FSR at the start, {n} generated to each frame ({}x)",
+                n + 1
+            ),
         },
     ));
     lines
@@ -560,8 +567,12 @@ impl View {
         }
         let unit = |a: [f64; 3]| (dot(a, a) - 1.0).abs() < 0.02;
         let square = |a: [f64; 3], b: [f64; 3]| dot(a, b).abs() < 0.02;
-        if !(unit(right) && unit(up) && unit(back)
-            && square(right, up) && square(up, back) && square(back, right))
+        if !(unit(right)
+            && unit(up)
+            && unit(back)
+            && square(right, up)
+            && square(up, back)
+            && square(back, right))
         {
             return None;
         }
@@ -571,8 +582,13 @@ impl View {
         );
         let fov = f64::from(camera.fov_degrees).to_radians();
         let aspect = f64::from(camera.aspect);
-        if !(near > 0.0 && far > near && far.is_finite()
-            && fov > 0.01 && fov < 3.1 && aspect > 0.1 && aspect < 10.0)
+        if !(near > 0.0
+            && far > near
+            && far.is_finite()
+            && fov > 0.01
+            && fov < 3.1
+            && aspect > 0.1
+            && aspect < 10.0)
         {
             return None;
         }
@@ -1486,20 +1502,35 @@ mod tests {
     #[test]
     fn retired_generator_ids_become_automatic_amd_only() {
         super::ask_generator(Some(3));
-        assert_eq!(super::ASKED_GENERATOR.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(
+            super::ASKED_GENERATOR.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
         super::ask_generator(Some(super::FSR));
-        assert_eq!(super::ASKED_GENERATOR.load(std::sync::atomic::Ordering::Relaxed), 2);
+        assert_eq!(
+            super::ASKED_GENERATOR.load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
     }
 
     #[test]
     fn input_copy_pool_uses_only_idle_slots() {
         let pool: Vec<_> = (0..COPY_SLOTS).map(Arc::new).collect();
         let mut in_flight = pool.clone();
-        assert_eq!(copy_slot(&pool[..COPY_SLOTS - 1], |_| true), Some(CopySlot::New));
+        assert_eq!(
+            copy_slot(&pool[..COPY_SLOTS - 1], |_| true),
+            Some(CopySlot::New)
+        );
         assert_eq!(copy_slot(&pool, |_| true), None);
         let last = COPY_SLOTS - 1;
         in_flight.pop();
-        assert_eq!(copy_slot(&pool, |&key| key == last), Some(CopySlot::Reuse(last)));
-        assert_eq!(copy_slot(&pool, |&key| key == 0), Some(CopySlot::Replace(last)));
+        assert_eq!(
+            copy_slot(&pool, |&key| key == last),
+            Some(CopySlot::Reuse(last))
+        );
+        assert_eq!(
+            copy_slot(&pool, |&key| key == 0),
+            Some(CopySlot::Replace(last))
+        );
     }
 }
