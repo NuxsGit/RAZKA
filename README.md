@@ -17,7 +17,7 @@
 ---
 
 > [!WARNING]
-> **Active development — current release: `v0.26.7+`.** RAZKA publishes tagged releases; see [Releases](https://github.com/NuxsGit/RAZKA/releases). Current open-world city baseline sits around **~50 FPS on the Xbox Series X profile**, with AMD-specific engineering focused on reaching **90 FPS native in the city on Series X (1080p, Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
+> **Active development — current release: `v0.26.8+`.** RAZKA publishes tagged releases; see [Releases](https://github.com/NuxsGit/RAZKA/releases). Current open-world city baseline sits around **~50 FPS on the Xbox Series X profile**, with AMD-specific engineering focused on reaching **90 FPS native in the city on Series X (1080p, Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
 
 **RAZKA** (by **NuxsDev**) is an AMD Radeon-focused fork of **VODKA** (originally created by **skuza**, a standalone Windows x64 fork of `larp`), an Xbox Series compatibility layer that runs a title from a copy you supply.
 
@@ -55,7 +55,7 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 ## 🚀 Quick Start
 
 > [!NOTE]
-> Tagged RAZKA builds (`v0.26.7+`) are published on the [Releases](https://github.com/NuxsGit/RAZKA/releases) page (`RAZKA-vX.Y.Z-Setup.exe` installer and `razka-vX.Y.Z-win64.zip` portable archive). To try unreleased work, build directly from source (see [Build from source](#build-from-source)).
+> Tagged RAZKA builds (`v0.26.8+`) are published on the [Releases](https://github.com/NuxsGit/RAZKA/releases) page (`RAZKA-vX.Y.Z-Setup.exe` installer and `razka-vX.Y.Z-win64.zip` portable archive). To try unreleased work, build directly from source (see [Build from source](#build-from-source)).
 
 - **Per-user installation:** Download `RAZKA-vX.Y.Z-Setup.exe` and `SHA256SUMS.txt` from the same release. Verify the hash with `Get-FileHash -Algorithm SHA256 .\RAZKA-vX.Y.Z-Setup.exe` before running it. Upgrading an existing **VODKA** install reuses its folder, settings, saves, runtimes and caches, and migrates shortcuts to `razka-launcher.exe`.
 - **Portable installation:** Download `razka-vX.Y.Z-win64.zip` and `SHA256SUMS.txt`, verify the SHA-256 hash, and extract the archive into a writable folder **outside** your game directory, then run `razka-launcher.exe`. The archive also carries a byte-identical `vodka-launcher.exe` so older installs can self-update; the `vodka-win64.zip` release asset is the same ZIP under its pre-rebrand name.
