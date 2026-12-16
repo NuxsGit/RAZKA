@@ -147,3 +147,9 @@ test('dashboard column layout is not invalidated by unsupported nested has selec
   assert.match(css, /@media\s*\(max-width:\s*860px\)[\s\S]*?:root\[data-theme\][\s\S]*?--rail-width:\s*74px/)
   assert.match(css, /\.dashboard-grid\s*>\s*\*[^{}]*\{[^}]*min-width:\s*0/s)
 })
+
+test('runtime card rows keep an inset and navigation labels can wrap', () => {
+  const css = readFileSync(new URL('../src/noir.css', import.meta.url), 'utf8')
+  assert.match(css, /#runtime-list\s+\.runtime-row\s*\{[^}]*padding:\s*14px\s+18px/s)
+  assert.match(css, /\.nav-label\s*\{[^}]*white-space:\s*normal/s)
+})

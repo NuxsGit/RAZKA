@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.8 - Runtime list visual fix
+
+- Restored comfortable spacing inside runtime cards and prevented long navigation labels from being truncated.
+- Runtime actions wrap below their description on smaller windows.
+
 ## 0.26.7 - Responsive dashboard layout fix
 
 - Fixed the dashboard layout rule so the Radeon section stays below the quick settings rather

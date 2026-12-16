@@ -87,12 +87,20 @@ body::before { display: none; }
 .dashboard-more-content .bento-head { flex-wrap: wrap; }
 .dashboard-more-content .bento-head > div { min-width: 0; }
 .dashboard-more-content .gpu-card .bento-head h3 { max-width: 100%; }
-.nav-label { overflow: hidden; text-overflow: ellipsis; }
+/* Keep long translated navigation labels readable without widening the rail. */
+.nav-label { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+.nav-item { padding-block: 7px; }
+/* Runtime rows live inside a bordered card, unlike the unboxed setup rows. */
+#runtime-list .runtime-row { padding: 14px 18px; }
+#runtime-list .runtime-title-line, #runtime-list .runtime-info { min-width: 0; }
+#runtime-list .runtime-title, #runtime-list .runtime-detail { overflow-wrap: anywhere; }
 .dashboard-facts { margin-top: 6px; }
 .dashboard-play-button { min-width: 140px; height: 38px; padding: 0 20px; border-radius: 7px; font-size: 12px; letter-spacing: 0; }
 .actionbar { padding-inline: 18px; gap: 10px; }
 @media (max-width: 1100px) {
   .dashboard-more-content { grid-template-columns: minmax(0, 1fr); }
+  #runtime-list .runtime-row { grid-template-columns: minmax(0, 1fr); }
+  #runtime-list .runtime-actions { justify-content: flex-start; }
 }
 @media (max-width: 860px) {
   :root, :root[data-theme] { --rail-width: 74px; }
