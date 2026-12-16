@@ -16,6 +16,7 @@ const {
   clampedFgValue,
   fgRateToMultiplier,
   frameGenerationCap,
+  isRdna3DeviceId,
   isRdna4DeviceId,
   RADEON_FEATURES,
   radeonFeatureViews,
@@ -44,6 +45,20 @@ test('RDNA 4 PCI id ranges match the runtime rdna4_device table', () => {
   assert.equal(rdna4ChipOf(0x7550), 'navi48')
   assert.equal(rdna4ChipOf(0x7590), 'navi44')
   assert.equal(rdna4ChipOf(0x744c), null)
+})
+
+test('RDNA 3 PCI blocks distinguish Navi 33/31/32 from Navi 24 and support manual profile overrides', () => {
+  for (const id of [0x7400, 0x741f, 0x7440, 0x744c, 0x747f, 0x7480, 0x74bf]) {
+    assert.equal(isRdna3DeviceId(id), true, id.toString(16))
+  }
+  for (const id of [0x7420, 0x743f, 0x73bf, 0x74c0, 0x7550, null, undefined]) {
+    assert.equal(isRdna3DeviceId(id), false, String(id))
+  }
+  const unknownAmd = { ...rx7900xtx, gpu: 'AMD Graphics', deviceId: 0x1234 }
+  assert.equal(radeonProfile(unknownAmd).architecture, 'unknown')
+  assert.equal(radeonProfile(unknownAmd, 'rdna3').architecture, 'rdna3')
+  assert.equal(radeonProfile(unknownAmd, 'rdna4').isRdna4, true)
+  assert.equal(radeonProfile(rtx5070, 'rdna4').isRdna4, false, 'never override another vendor as Radeon')
 })
 
 test('RX 9000 marketing names are recognized as a native fallback', () => {

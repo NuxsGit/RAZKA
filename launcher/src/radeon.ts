@@ -50,6 +50,13 @@ export function isRdna4DeviceId(deviceId?: number | null): boolean {
   return (deviceId >= 0x7550 && deviceId <= 0x755f) || (deviceId >= 0x7590 && deviceId <= 0x759f)
 }
 
+/** Discrete Navi 3x blocks; integrated RDNA 3 APUs are left unknown. */
+export function isRdna3DeviceId(deviceId?: number | null): boolean {
+  return deviceId != null && Number.isInteger(deviceId)
+    && ((deviceId >= 0x7400 && deviceId <= 0x741f)
+      || (deviceId >= 0x7440 && deviceId <= 0x74bf))
+}
+
 export function rdna4ChipOf(deviceId?: number | null): Rdna4Chip | null {
   if (deviceId == null || !Number.isInteger(deviceId)) return null
   if (deviceId >= 0x7550 && deviceId <= 0x755f) return 'navi48'
@@ -64,20 +71,28 @@ export function rx9000Model(name?: string | null): string | null {
   return match ? `RX ${match[1].toUpperCase().replace(/\s+/g, ' ')}` : null
 }
 
-function architectureOf(gpu: Hardware | undefined, isAmd: boolean): AmdArchitecture {
+function architectureOf(
+  gpu: Hardware | undefined,
+  isAmd: boolean,
+  override: 'auto' | 'rdna3' | 'rdna4',
+): AmdArchitecture {
   if (!isAmd) return 'unknown'
+  if (override !== 'auto') return override
   const name = gpu?.gpu ?? ''
   if (isRdna4DeviceId(gpu?.deviceId) || rx9000Model(name) || /gfx12\d\d/i.test(name)) return 'rdna4'
-  if (/\bRX\s*7\d00\b/i.test(name) || /navi3\d|gfx11\d\d/i.test(name)) return 'rdna3'
+  if (isRdna3DeviceId(gpu?.deviceId) || /\bRX\s*7\d00\b/i.test(name) || /navi3\d|gfx11\d\d/i.test(name)) return 'rdna3'
   if (/\bRX\s*6\d00\b/i.test(name) || /navi2\d|gfx103\d/i.test(name)) return 'rdna2'
   if (/\bRX\s*5\d00\b/i.test(name) || /navi1\d|gfx101\d/i.test(name)) return 'rdna1'
   return 'unknown'
 }
 
 /** Classifies the active adapter and the AMD capabilities RAZKA can unlock. */
-export function radeonProfile(gpu?: Hardware | null): RadeonProfile {
+export function radeonProfile(
+  gpu?: Hardware | null,
+  override: 'auto' | 'rdna3' | 'rdna4' = 'auto',
+): RadeonProfile {
   const isAmd = gpu != null && vendor(gpu) === 'amd'
-  const architecture = architectureOf(gpu ?? undefined, isAmd)
+  const architecture = architectureOf(gpu ?? undefined, isAmd, override)
   const isRdna4 = isAmd && architecture === 'rdna4'
   const chip = isAmd ? rdna4ChipOf(gpu?.deviceId) : null
   const gfx = chip === 'navi48' ? 'gfx1200'
