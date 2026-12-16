@@ -483,20 +483,9 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
     keys.retain(|key| key.virtual_key != 0x76);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
     mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
-    let holding = larp_gpu::pipeline::holding_input();
-    larp_gpu::framewarp::set_menu_locked(taken || holding);
     if taken {
         (PadState::default(), Vec::new())
     } else {
-        if !holding {
-            if larp_gpu::framewarp::active() {
-                larp_gpu::framewarp::set_vehicle(!matches!(
-                    crate::vehicle::seat(),
-                    crate::vehicle::Seat::None
-                ));
-            }
-            larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
-        }
         (pad, keys)
     }
 }

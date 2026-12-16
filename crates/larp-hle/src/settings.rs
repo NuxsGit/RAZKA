@@ -80,11 +80,9 @@ impl Opt {
             }
             When::Reset
                 if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale)
-                    && !larp_gpu::dlss::live() =>
+                    && !larp_gpu::upscaler::live() =>
             {
-                When::Start(
-                    "none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset",
-                )
+                When::Start("AMD FSR is not ready, or no hook of the title's frame reset")
             }
             w => w,
         }
@@ -163,6 +161,25 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
     if value.eq_ignore_ascii_case("default") {
         return Some(None);
     }
+    // Existing configurations keep working without loading retired backends.
+    let legacy_auto = value.eq_ignore_ascii_case("dlss")
+        || value.eq_ignore_ascii_case("xess")
+        || value.eq_ignore_ascii_case("xefg");
+    if legacy_auto && matches!(s.target, Target::Upscaler | Target::FrameGenerator) {
+        return Some(s.choices.iter().position(|c| c.text == "auto"));
+    }
+    if s.target == Target::FrameGeneration {
+        let legacy = value
+            .trim()
+            .trim_end_matches(|c: char| c.eq_ignore_ascii_case(&'x'));
+        if let Ok(n) = legacy.parse::<u32>() {
+            return match n {
+                0 => Some(Some(0)),
+                1..=8 => Some(Some(1)),
+                _ => None,
+            };
+        }
+    }
     if let Some(i) = s
         .choices
         .iter()
@@ -199,6 +216,21 @@ fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
     (v.is_finite() && (min..=max).contains(&v)).then_some(v)
 }
 
+fn field_env(s: &Setting, text: &str) -> Option<f64> {
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|r| (1..=1000).contains(r))
+        .map(|r| {
+            if s.key == "frame_rate" {
+                r.min(larp_gpu::dxgi::MAX_FPS)
+            } else {
+                r
+            }
+        })
+        .map(f64::from)
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
@@ -209,20 +241,16 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             .parse::<f64>()
             .ok()
             .filter(|v| (0.33..=1.0).contains(v)),
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+        Target::Field { .. } => field_env(s, &text),
         // One of the option's own values, by its text, or its number; off
         // also leaves the title's upscaler unhooked
-        // (`larp_gpu::dlss::wanted`).
+        // (`larp_gpu::upscaler::wanted`).
         Target::Upscaler | Target::FrameGenerator => match text.trim() {
             "0" if s.target == Target::Upscaler => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),
-            "3" if s.target == Target::Upscaler => Some(3.0),
+            // Retired DLSS/XeSS numeric IDs select automatic AMD-only mode.
+            "3" | "4" | "5" | "6" => Some(1.0),
             t => s
                 .choices
                 .iter()
@@ -234,35 +262,22 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t if t.eq_ignore_ascii_case("off") => Some(0.0),
             t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
         },
-        // DLSS sharpening filter: rcas (0) or cas (1).
+        // FSR sharpening filter: rcas (0) or cas (1).
         Target::Sharpener => match text.trim().to_ascii_lowercase().as_str() {
             "0" | "rcas" => Some(0.0),
             "1" | "cas" => Some(1.0),
             _ => None,
         },
-        // One of the option's own values, by its text.
-        Target::Reflex => s
-            .choices
-            .iter()
-            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
-            .map(|c| c.value),
-        Target::FrameWarp => larp_gpu::framewarp::Mode::parse(&text).map(|m| f64::from(m as u8)),
         // The same, or the variable's numbers (present-rate multiplier):
         // 0 none, 1 or 2 one picture to each frame, 3 two, … 8 seven.
+        // Environment values count output frames: legacy 3x..8x cap at 2x.
         Target::FrameGeneration => match text.trim() {
-            "0" => Some(0.0),
-            "1" | "2" => Some(1.0),
-            "3" => Some(2.0),
-            "4" => Some(3.0),
-            "5" => Some(4.0),
-            "6" => Some(5.0),
-            "7" => Some(6.0),
-            "8" => Some(7.0),
-            t => s
-                .choices
-                .iter()
-                .find(|c| c.text.eq_ignore_ascii_case(t))
-                .map(|c| c.value),
+            "0" | "off" => Some(0.0),
+            "1" | "2" | "2x" | "on" => Some(1.0),
+            "3" | "4" | "5" | "6" | "7" | "8" | "3x" | "4x" | "5x" | "6x" | "7x" | "8x" => {
+                Some(1.0)
+            }
+            _ => None,
         },
         // One of the title's sizes, by its text (`2560x1440`).
         Target::OutputSize { .. } => s
@@ -282,13 +297,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .find(|c| c.text.eq_ignore_ascii_case(t))
                 .map(|c| c.value),
         },
-        Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => {
-            match text.trim().to_ascii_lowercase().as_str() {
-                "0" | "off" | "false" | "no" => Some(0.0),
-                "1" | "on" | "true" | "yes" => Some(1.0),
-                _ => None,
-            }
-        }
+        Target::ScreenEffect(_) | Target::Hdr => match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" => Some(1.0),
+            _ => None,
+        },
         Target::DisplayMode => match text.trim().to_ascii_lowercase().as_str() {
             "windowed" | "window" | "0" => Some(0.0),
             "borderless"
@@ -316,25 +329,15 @@ fn env(s: &Setting) -> Option<(String, f64)> {
 /// Gives the layer the value of one of its own options that takes effect
 /// while the title runs (`None`: its default); nothing for the others.
 fn ours(target: Target, value: Option<f64>) {
-    use larp_gpu::reflex::{self, Mode};
     match target {
-        Target::Reflex => reflex::set(match value {
-            Some(0.0) => Mode::Off,
-            Some(2.0) => Mode::Boost,
-            _ => Mode::On,
-        }),
-        Target::FrameWarp => larp_gpu::framewarp::set_mode(larp_gpu::framewarp::Mode::from_u8(
-            value.unwrap_or(0.0) as u8,
-        )),
         Target::FrameGeneration => {
-            larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
+            larp_gpu::framegen::ask(value.unwrap_or(0.0) as u32);
         }
-        Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
-        Target::UpscalerScale => larp_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
+        Target::Upscaler => larp_gpu::upscaler::ask_upscaler(value.map(|v| v as u32)),
+        Target::UpscalerScale => larp_gpu::upscaler::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.2)),
         Target::Sharpener => larp_gpu::sharpen::ask_mode(value.unwrap_or(0.0) as u32),
-        Target::RayReconstruction => larp_gpu::rr::ask(value.map(|v| v != 0.0)),
-        Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
+        Target::FrameGenerator => larp_gpu::framegen::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonFov => {
@@ -368,13 +371,10 @@ fn ours(target: Target, value: Option<f64>) {
 /// for the menu, empty with nothing to say.
 fn ours_status(target: Target) -> String {
     match target {
-        Target::Reflex => larp_gpu::reflex::status(),
-        Target::FrameWarp => larp_gpu::framewarp::status(),
-        Target::FrameGeneration => larp_gpu::dlssfg::status(),
-        Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
+        Target::FrameGeneration => larp_gpu::framegen::status(),
+        Target::Upscaler | Target::UpscalerScale => larp_gpu::upscaler::status(),
         Target::Sharpening | Target::Sharpener => larp_gpu::sharpen::status(),
-        Target::RayReconstruction => larp_gpu::rr::status(),
-        Target::FrameGenerator => larp_gpu::dlssfg::status(),
+        Target::FrameGenerator => larp_gpu::framegen::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::DisplayMode => larp_gpu::display_mode_status(),
         Target::Hdr => larp_gpu::hdr::status(),
@@ -528,6 +528,9 @@ pub fn load(path: PathBuf) {
     for o in &mut opts {
         o.running = o.wanted;
         ours(o.def.target, o.written());
+        if o.def.key == "frame_rate" {
+            larp_gpu::frame::configure_fps(o.written().map(|v| v.round() as u32));
+        }
     }
     let set: Vec<String> = opts
         .iter()
@@ -756,12 +759,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
                 read(block, height_at, Kind::U32) as u32,
             )),
             Target::UpscalerScale
-            | Target::Reflex
-            | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
-            | Target::RayReconstruction
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -797,12 +797,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
                 write(block, height_at, Kind::U32, f64::from(h));
             }
             Target::UpscalerScale
-            | Target::Reflex
-            | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
-            | Target::RayReconstruction
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -1171,13 +1168,16 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
-    let mut live_frame_rate: Option<Option<u32>> = None;
+    let mut live_frame_rate: Option<(Option<f64>, Option<f64>)> = None;
     let mut recalc_draw_scale = false;
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
         };
         o.running = pick;
+        if o.def.key == "frame_rate" {
+            live_frame_rate = Some((o.written(), o.title));
+        }
         if o.def.target == Target::DrawScale {
             recalc_draw_scale = true;
             given.push(format!(
@@ -1190,14 +1190,9 @@ pub unsafe fn asking(manager: usize) {
             // SAFETY: our copy, BLOCK_SIZE bytes.
             unsafe { put(block, o.def.target, v) };
             given.push(format!("{}={}", o.def.key, o.number(v)));
-            if o.def.key == "frame_rate" {
-                live_frame_rate = Some(Some(v.round() as u32));
-            }
             if is_draw_scale_controlled(o.def.key) && pick.is_none() {
                 recalc_draw_scale = true;
             }
-        } else if o.def.key == "frame_rate" {
-            live_frame_rate = Some(None);
         }
     }
     if recalc_draw_scale {
@@ -1207,11 +1202,15 @@ pub unsafe fn asking(manager: usize) {
     }
     QUEUED.store(false, Ordering::Release);
     drop(guard);
+    if let Some((configured, title)) = live_frame_rate {
+        if let Some(fps) = configured {
+            larp_gpu::frame::apply_live_fps(Some(fps.round() as u32));
+        } else {
+            larp_gpu::frame::restore_title_fps(title.map(|v| v.round() as u32));
+        }
+    }
     if given.is_empty() {
         return;
-    }
-    if let Some(fps) = live_frame_rate {
-        larp_gpu::frame::apply_live_fps(fps);
     }
     // SAFETY: the manager's vtable and its set slot (the table); the set
     // reads the copy (frame_settings_copy into its pending block) and does
@@ -1248,23 +1247,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_generation_ini_choices_cover_off_through_8x() {
+    fn frame_rate_environment_accepts_240_and_caps_legacy_higher_values() {
+        let def = SETTINGS.iter().find(|d| d.key == "frame_rate").unwrap();
+        for (raw, expected) in [
+            ("1", 1.0),
+            ("120", 120.0),
+            ("240", 240.0),
+            ("241", 240.0),
+            ("1000", 240.0),
+        ] {
+            assert_eq!(field_env(def, raw), Some(expected));
+        }
+        for invalid in ["0", "1001", "-1", "off", "bad"] {
+            assert_eq!(field_env(def, invalid), None);
+        }
+        assert_eq!(parse(def, "240"), Some(Some(10)));
+        assert_eq!(parse(def, "241"), None);
+    }
+
+    #[test]
+    fn frame_generation_is_off_or_2x_and_legacy_values_cap_safely() {
         let def = SETTINGS
             .iter()
             .find(|d| d.target == Target::FrameGeneration)
             .unwrap();
+        assert_eq!(def.choices.len(), 2);
         assert_eq!(parse(def, "default"), Some(None));
-        let rates = ["off", "2x", "3x", "4x", "5x", "6x", "7x", "8x"];
-        for (index, text) in rates.into_iter().enumerate() {
-            assert_eq!(parse(def, text), Some(Some(index)), "{text}");
-            let upper = text.to_uppercase();
-            assert_eq!(parse(def, &upper), Some(Some(index)), "{text}");
+        for text in ["off", "0"] {
+            assert_eq!(parse(def, text), Some(Some(0)));
         }
-        // Hand-written generated-frame counts resolve through choice values.
-        assert_eq!(parse(def, "0"), Some(Some(0)));
-        assert_eq!(parse(def, "7"), Some(Some(7)));
-        assert_eq!(parse(def, "8"), None);
+        for text in ["2x", "3x", "4X", "8x", "1", "2", "7", "8"] {
+            assert_eq!(parse(def, text), Some(Some(1)), "{text}");
+        }
         assert_eq!(parse(def, "9x"), None);
+    }
+
+    #[test]
+    fn retired_upscaler_names_resolve_to_amd_auto() {
+        for target in [Target::Upscaler, Target::FrameGenerator] {
+            let def = SETTINGS.iter().find(|d| d.target == target).unwrap();
+            let auto = Some(def.choices.iter().position(|c| c.text == "auto"));
+            for text in ["dlss", "xess", "XESS"] {
+                assert_eq!(parse(def, text), auto, "{text}");
+            }
+        }
     }
 
     #[test]
@@ -1334,9 +1360,7 @@ mod tests {
         };
         let row = SETTINGS
             .iter()
-            .filter(|s| {
-                s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only()
-            })
+            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch())
             .position(|s| s.target == Target::PanelScale)
             .unwrap();
         press(TOGGLE);
@@ -1401,24 +1425,17 @@ mod tests {
 
     #[test]
     fn game_default_is_a_display_label_only_for_the_upscaler() {
-        for (key, expected) in [("upscaler", "Game Default (TAAU)"), ("reflex", "off")] {
-            let def = SETTINGS.iter().find(|d| d.key == key).unwrap();
-            let i = def
-                .choices
-                .iter()
-                .position(|choice| choice.text == "off")
-                .unwrap();
-            let opt = Opt {
-                def,
-                wanted: Some(i),
-                running: Some(i),
-                queued: None,
-                title: None,
-                env: None,
-            };
-            assert_eq!(opt.text(Some(i)), expected);
-            assert_eq!(opt.def.choices[i].text, "off");
-        }
+        let def = SETTINGS.iter().find(|d| d.key == "upscaler").unwrap();
+        let opt = Opt {
+            def,
+            wanted: Some(0),
+            running: Some(0),
+            queued: None,
+            title: None,
+            env: None,
+        };
+        assert_eq!(opt.text(Some(0)), "Game Default (TAAU)");
+        assert_eq!(opt.def.choices[0].text, "off");
     }
 
     #[test]
@@ -1570,66 +1587,5 @@ mod tests {
         save(&path, None, actual).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), actual);
         fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn ray_reconstruction_changes_live_and_saves_from_picture_menu() {
-        let def = SETTINGS
-            .iter()
-            .find(|setting| setting.target == Target::RayReconstruction)
-            .unwrap();
-        let path = std::env::temp_dir().join(format!("larp-rr-menu-{}.ini", std::process::id()));
-        let contents = "[picture]\nray_reconstruction = off\n";
-        let off = parse(def, "off").unwrap();
-        let on = parse(def, "on").unwrap();
-        *state() = Some(State {
-            path: path.clone(),
-            file: file::File::parse(contents),
-            opts: vec![Opt {
-                def,
-                wanted: off,
-                running: off,
-                queued: None,
-                title: None,
-                env: None,
-            }],
-            menu: menu::Menu::default(),
-            manager: None,
-            live: false,
-            applied: false,
-        });
-        ours(def.target, Some(0.0));
-
-        let press = |action| {
-            assert!(input(action, true));
-            input(0, false);
-        };
-        press(TOGGLE);
-        press(CONFIRM);
-        press(RIGHT);
-        press(CONFIRM);
-        assert!(larp_gpu::rr::asked());
-        assert_eq!(state().as_ref().unwrap().opts[0].running, on);
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("ray_reconstruction = on")
-        );
-
-        press(CONFIRM);
-        press(LEFT);
-        press(CONFIRM);
-        assert!(!larp_gpu::rr::asked());
-        assert_eq!(state().as_ref().unwrap().opts[0].running, off);
-        assert!(
-            std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("ray_reconstruction = off")
-        );
-
-        press(TOGGLE);
-        *state() = None;
-        larp_gpu::rr::ask(None);
-        std::fs::remove_file(path).unwrap();
     }
 }

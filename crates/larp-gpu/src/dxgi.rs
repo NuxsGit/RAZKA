@@ -237,10 +237,43 @@ fn display_size() -> (u32, u32) {
     })
 }
 
-/// The console's mode list: one 4K mode at 60 Hz (the title looks
-/// for a 120 Hz one to allow 120 Hz frame intervals).
-/// shortcut: fixed mode, not the host display's; report the host's rates if
-/// a title paces by them.
+/// Highest frame rate exposed by RAZKA's console display contract.
+pub const MAX_FPS: u32 = 240;
+
+/// Console refresh rate for an observed Windows display frequency. Rates
+/// above the console contract are capped; unknown/invalid rates retain the
+/// historical 60 Hz fallback.
+fn console_refresh_hz(observed: Option<u32>) -> u32 {
+    observed
+        .filter(|&hz| hz > 1)
+        .map_or(60, |hz| hz.min(MAX_FPS))
+}
+
+/// Current primary Windows display frequency. A 240 Hz desktop therefore
+/// unlocks the title's high-rate frame intervals without claiming that a
+/// slower monitor can present more refreshes than its panel supports.
+#[cfg(windows)]
+fn host_refresh_hz() -> Option<u32> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+    };
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    // SAFETY: null selects the current primary display; `mode` is writable
+    // and declares its own size. ENUM_CURRENT_SETTINGS does not change it.
+    (unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0)
+        .then_some(mode.dmDisplayFrequency)
+}
+
+#[cfg(not(windows))]
+fn host_refresh_hz() -> Option<u32> {
+    None
+}
+
+/// One 4K console mode at the host's refresh rate (up to 240 Hz). The title
+/// checks this list before allowing intervals faster than 60 Hz.
 extern "system" fn modes(
     _: This,
     _format: u32,
@@ -264,7 +297,7 @@ extern "system" fn modes(
     let mode = Mode {
         width,
         height,
-        refresh: [60, 1],
+        refresh: [console_refresh_hz(host_refresh_hz()), 1],
         format: 0,
         scanlines: 1, // progressive
         scaling: 0,
@@ -283,3 +316,22 @@ static OUTPUT_FUNCTIONS: Table<32> = {
     f[21] = modes as *const (); // 0xa8
     Table(f)
 };
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_FPS, console_refresh_hz};
+
+    #[test]
+    fn console_refresh_allows_high_rate_displays_up_to_240_hz() {
+        assert_eq!(MAX_FPS, 240);
+        for hz in [30, 60, 75, 120, 144, 165, 240] {
+            assert_eq!(console_refresh_hz(Some(hz)), hz);
+        }
+        for hz in [241, 360, 480] {
+            assert_eq!(console_refresh_hz(Some(hz)), MAX_FPS);
+        }
+        for unknown in [None, Some(0), Some(1)] {
+            assert_eq!(console_refresh_hz(unknown), 60);
+        }
+    }
+}

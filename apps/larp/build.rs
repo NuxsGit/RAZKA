@@ -12,8 +12,7 @@
 //!
 //! The compiler is dxc: the one `DXC` names, else on a Windows host the
 //! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
-//! default, stated), plus a separate -Od tiled-shadow variant for affected
-//! Blackwell drivers. Validation is on and also writes the container's hash
+//! default, stated). Validation is on and also writes the container's hash
 //! (native D3D12 refuses a container without one outside developer mode);
 //! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
 //!
@@ -188,12 +187,7 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
         }
         true
     };
-    if stage(&dir, built) {
-        let sidecar = out.join("nvidia-od").join("191ecaed66eea3b1.compute.dxil");
-        if sidecar.is_file() {
-            stage(&dir.join("nvidia-od"), &[sidecar]);
-        }
-    }
+    stage(&dir, built);
 }
 
 // The output directory is locked across builds. Within a build every job
@@ -295,15 +289,6 @@ fn replacements() {
         };
         if !fresh(&to) {
             jobs.push((path.as_path(), to, profile, "-O3"));
-        }
-        if name == "191ecaed66eea3b1.compute" {
-            let dir = out.join("nvidia-od");
-            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-            println!("cargo:rerun-if-changed={}", dir.display());
-            let od = dir.join(format!("{name}.dxil"));
-            if !fresh(&od) {
-                jobs.push((path.as_path(), od, profile, "-Od"));
-            }
         }
     }
     compile_pending(jobs, &mut failed);

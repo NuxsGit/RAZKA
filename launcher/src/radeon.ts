@@ -4,15 +4,11 @@ import { vendor } from './runtimePlan'
 /** PCI vendor id for AMD. */
 export const AMD_VENDOR_ID = 0x1002
 
-/**
- * Highest present-rate multiplier the layer plans for. Mirrors
- * `larp_gpu::dlssfg::MAX_FG_MULTIPLIER` (`MOST_GENERATED + 1`). Each backend
- * still enforces its own real limit (see {@link frameGenerationCap}).
- */
-export const MAX_LAYER_FG_MULTIPLIER = 8
+/** AMD FSR Frame Generation interpolates one picture (2× presents). */
+export const MAX_LAYER_FG_MULTIPLIER = 2
 
 /** Every selectable frame-generation rate, including Off (`default`). */
-export const FG_RATE_VALUES = ['default', '2x', '3x', '4x', '5x', '6x', '7x', '8x'] as const
+export const FG_RATE_VALUES = ['default', '2x'] as const
 
 export type AmdArchitecture = 'rdna4' | 'rdna3' | 'rdna2' | 'rdna1' | 'legacy' | 'unknown'
 export type Rdna4Chip = 'navi48' | 'navi44'
@@ -31,7 +27,7 @@ export interface RadeonProfile {
   fsr4: boolean
   /** WMMA / AI matrix accelerators used by RDNA 4 shader fast paths. */
   wmma: boolean
-  /** Full `FAST_FP` (`0x1f`) + native `f16native` DXIL emission. */
+  /** Full `FAST_FP` (`0x200`) + native `f16native` DXIL emission. */
   nativeFp16: boolean
   /** Zero-copy `GPU_UPLOAD` heap path (also requires Resizable BAR enabled). */
   rebarUpload: boolean
@@ -120,43 +116,23 @@ export function radeonProfile(
   }
 }
 
-export type FgCapReason = 'fsr2x' | 'xessNonIntel'
+export type FgCapReason = 'fsr2x'
 
 export interface FgCap {
-  /** Highest multiplier the selected backend can really produce on this GPU. */
   max: number
-  reason: FgCapReason | null
+  reason: FgCapReason
 }
 
-/**
- * Real per-backend FG limit, preserving the launcher's existing rules:
- * - AMD FSR frame generation interpolates one frame (2x) on every GPU;
- * - Intel XeSS FG is capped to 2x on non-Intel GPUs (3x/4x need Arc);
- * - otherwise the layer accepts up to 8x and the runtime clamps to whatever
- *   the active backend (e.g. DLSS MFG / Streamline) actually reports.
- */
-export function frameGenerationCap(generator: string, gpu?: Hardware): FgCap {
-  const target = vendor(gpu)
-  if (generator === 'fsr' || (generator === 'default' && target !== 'nvidia')) {
-    return { max: 2, reason: 'fsr2x' }
-  }
-  if (generator === 'xess' && target !== 'intel') {
-    return { max: 2, reason: 'xessNonIntel' }
-  }
-  return { max: MAX_LAYER_FG_MULTIPLIER, reason: null }
+export function frameGenerationCap(_generator?: string, _gpu?: Hardware): FgCap {
+  return { max: 2, reason: 'fsr2x' }
 }
 
-/** Frame generator the Radeon launcher drives for the current INI selection. */
-export function selectedFgGenerator(values: Values): 'fsr' | 'xess' {
-  return values.frame_generator === 'xess' ? 'xess' : 'fsr'
+/** Every current and legacy provider choice resolves to AMD FSR. */
+export function selectedFgGenerator(_values: Values): 'fsr' {
+  return 'fsr'
 }
 
-/**
- * The rate the active backend really produces on this GPU. A legacy INI request
- * above the ceiling (e.g. 8x written for DLSS, now running FSR) is displayed
- * and timed at the real cap instead of showing a selected-but-disabled fake.
- * The stored value is left untouched until the user picks a rate.
- */
+/** Legacy 3x..8x INI values display at FSR's real 2x ceiling. */
 export function effectiveFgValue(values: Values, gpu?: Hardware): string {
   const requested = values.frame_generation ?? 'default'
   const cap = frameGenerationCap(selectedFgGenerator(values), gpu)
@@ -174,9 +150,12 @@ export function fgRateToMultiplier(value: string): number {
  * Used when the user switches generator so an unsupported rate never persists.
  */
 export function clampedFgValue(requested: string, cap: FgCap): string | null {
-  const mult = fgRateToMultiplier(requested)
-  if (mult === 0 || mult <= cap.max) return null
-  return cap.max <= 2 ? '2x' : `${cap.max}x`
+  const normalized = requested.trim().toLowerCase()
+  if (normalized === 'default' || normalized === 'off' || normalized === '' || normalized === '1x') return null
+  // Old INI files used bare 1 for 2× and accepted multipliers through 8×.
+  const match = normalized === '1' ? null : normalized.match(/^([2-8])x?$/)
+  const mult = normalized === '1' ? 2 : match ? Number(match[1]) : 0
+  return mult > cap.max ? `${cap.max}x` : null
 }
 
 export type RadeonFeatureScope = 'runtime' | 'driver' | 'both'
@@ -245,7 +224,7 @@ export function radeonPreset(id: RadeonPresetId, profile: RadeonProfile): Radeon
         },
       }
     case 'lowLatency':
-      // No Reflex write here: Reflex is NVIDIA-only. On Radeon, low latency
+      // On Radeon, low latency
       // means real frames (FG off) plus Anti-Lag 2 in Adrenalin.
       return {
         id,

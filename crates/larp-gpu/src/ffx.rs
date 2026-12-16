@@ -1,8 +1,8 @@
 //! AMD's FidelityFX runtime on the host: the loader
 //! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
-//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
-//! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
+//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::upscaler`])
+//! and FSR frame generation ([`crate::framegen`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
 //! nothing of AMD's is part of this program. Its API is the public one of
@@ -310,6 +310,10 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
     let (Some(api), Some(host)) = (api(), crate::host::host()) else {
         return Vec::new();
     };
+    // Discovery enters the provider twice; device loss can occur between them.
+    if device_removed() {
+        return Vec::new();
+    }
     let mut count = 0u64;
     let mut q = GetVersions {
         header: Header::new(QUERY_GET_VERSIONS),
@@ -320,7 +324,10 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
         names: std::ptr::null_mut(),
     };
     // SAFETY: the runtime's query with no context; it writes the count.
-    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK || count == 0 {
+    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK
+        || count == 0
+        || device_removed()
+    {
         return Vec::new();
     }
     let mut ids = vec![0u64; count as usize];

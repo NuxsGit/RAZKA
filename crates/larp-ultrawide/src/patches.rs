@@ -985,7 +985,7 @@ fn hud_stubs(w: u32, h: u32, k: f64, at: usize) -> (Vec<u8>, Vec<Patch>) {
         let chk = a.rva("chk");
         a.b("e8").to(chk).b("0f85").d(0); // call chk; jne native
         let j2 = a.c.len();
-        for (i, src) in [gs + target - UI_SIZE, target].into_iter().enumerate() {
+        for (i, src) in [gs + (target - UI_SIZE), target].into_iter().enumerate() {
             let here = a.c.len();
             let set = |a: &mut Asm, j: usize| {
                 a.c[j - 4..j].copy_from_slice(&((here - j) as u32).to_le_bytes())
@@ -1249,12 +1249,27 @@ fn pause_map(a: &mut Asm, p: &mut Vec<Patch>, (w, h): (u32, u32), (sw, sh): (u32
     a.l("map_is").c.extend(f32b(1.0 / s));
 }
 
-/// Fresh executable memory within rel32 reach above the game image.
+/// Allocation-granularity candidates above, then below the image, within rel32 reach.
+// Adapted from skuza-oss/vodka #2830 (@60un).
+fn near_addresses(base: usize, size: usize, bytes: usize) -> impl Iterator<Item = usize> {
+    const GRANULE: usize = 0x10000;
+    let above = (base + size).next_multiple_of(GRANULE);
+    let below = base - base % GRANULE;
+    let room = bytes.next_multiple_of(GRANULE);
+    (0..0x4000)
+        .map(move |i| above + i * GRANULE)
+        .chain((0..0x4000).map_while(move |i| {
+            below
+                .checked_sub(room + i * GRANULE)
+                .filter(|&a| a >= GRANULE)
+        }))
+}
+
+/// Fresh executable memory within rel32 reach of the game image.
 fn alloc_near(base: usize, read: Read, bytes: usize) -> Option<usize> {
     let pe = u32::from_le_bytes(read(0x3c, 4)?.try_into().ok()?) as usize;
     let size = u32::from_le_bytes(read(pe + 0x50, 4)?.try_into().ok()?) as usize;
-    let start = (base + size + 0xffff) & !0xffff;
-    (0..0x4000).map(|i| start + i * 0x10000).find_map(|a| {
+    near_addresses(base, size, bytes).find_map(|a| {
         let p = unsafe { VirtualAlloc(a as *mut c_void, bytes, 0x3000, 0x40) }; // commit|reserve, rwx
         (!p.is_null()).then_some(p as usize)
     })
@@ -1290,8 +1305,6 @@ fn full_render_scale(read: Read) -> Option<Vec<Patch>> {
 /// offsets of the differing bytes.
 enum Upscaler {
     Fsr,
-    #[allow(dead_code)]
-    Xess,
 }
 
 fn fsr_renderer_patched(read: Read) -> bool {
@@ -1300,24 +1313,16 @@ fn fsr_renderer_patched(read: Read) -> bool {
             .is_some_and(|c| c[0] == 0xb8 && c[5..14] == hex("41898690000000eb0a"))
 }
 
-/// Detect which upscaler (FSR, XeSS placeholder) is present/enabled in the mapped image.
-/// `Game` only targets the game's own built-in upscaling (leaving fork-level DLSS/FSR_4K alone); `Full` targets all VIctory/game upscaling.
+/// Detect whether FSR is present/enabled in the mapped image.
+/// `Game` only targets the game's own built-in upscaling (leaving fork-level FSR_4K alone); `Full` targets all VIctory/game upscaling.
 fn detect_upscalers(mode: DisableUpscaling, read: Read) -> Vec<Upscaler> {
     if mode == DisableUpscaling::Off {
-        return Vec::new();
-    }
-    if mode == DisableUpscaling::Game && std::env::var("VICTORY_DLSS").as_deref() == Ok("1") {
         return Vec::new();
     }
     let mut found = Vec::new();
     let fsr_scale = full_render_scale(read).is_some_and(|p| !p.is_empty());
     if (mode == DisableUpscaling::Full && fsr_renderer_patched(read)) || fsr_scale {
         found.push(Upscaler::Fsr);
-    }
-    // Placeholder for future built-in XeSS detection.
-    let _xess_present = false;
-    if _xess_present {
-        found.push(Upscaler::Xess);
     }
     found
 }
@@ -1386,7 +1391,6 @@ pub fn patch_list(o: &Options, read: Read) -> Result<Vec<Patch>, Vec<usize>> {
                         ));
                     }
                 }
-                Upscaler::Xess => {} // placeholder
             }
         }
     }
@@ -1694,7 +1698,8 @@ pub fn memory_patcher(o: Options) {
                 && peek(m.base, 2).is_some_and(|b| b == b"MZ")
             {
                 let base = m.base;
-                let read = |rva: usize, n: usize| -> Option<Vec<u8>> { peek(base + rva, n) };
+                let read =
+                    |rva: usize, n: usize| -> Option<Vec<u8>> { peek(base.wrapping_add(rva), n) };
                 let Some(id) = image_id(&read).filter(|id| id.1 >= GAME_MIN_SIZE) else {
                     addr = m.base + m.size.max(0x1000);
                     continue;
@@ -1719,7 +1724,9 @@ pub fn memory_patcher(o: Options) {
                         eprintln!("uw: no memory near the game for the HUD scale");
                     }
                 }
-                let hud_at = hud_mem.filter(|h| h.0 == base).map(|h| h.1 - base);
+                let hud_at = hud_mem
+                    .filter(|h| h.0 == base)
+                    .map(|h| h.1.wrapping_sub(base));
                 // VODKA (`hosted`) grows the page pool itself.
                 if !pages_tried
                     && !o.hosted
@@ -1732,7 +1739,9 @@ pub fn memory_patcher(o: Options) {
                         eprintln!("uw: no memory near the game for the page pool");
                     }
                 }
-                let pages_at = pages_mem.filter(|h| h.0 == base).map(|h| h.1 - base);
+                let pages_at = pages_mem
+                    .filter(|h| h.0 == base)
+                    .map(|h| h.1.wrapping_sub(base));
                 // native: disable_upscaling, or the game's render scale is 1.0 already (a fork's VICTORY_RENDER_SCALE=1)
                 let native = o.disable_upscaling != DisableUpscaling::Off
                     || full_render_scale(&read).is_some_and(|p| p.is_empty());
@@ -1769,15 +1778,11 @@ pub fn memory_patcher(o: Options) {
                     }
                     tiles::GAME.store(base, std::sync::atomic::Ordering::Relaxed);
                     for (at, _, new) in &list {
-                        let mut old = 0u32;
+                        let (to, mut old) = (base.wrapping_add(*at), 0u32);
                         unsafe {
-                            VirtualProtect((base + at) as *mut c_void, new.len(), 0x40, &mut old);
-                            std::ptr::copy_nonoverlapping(
-                                new.as_ptr(),
-                                (base + at) as *mut u8,
-                                new.len(),
-                            );
-                            VirtualProtect((base + at) as *mut c_void, new.len(), old, &mut old);
+                            VirtualProtect(to as *mut c_void, new.len(), 0x40, &mut old);
+                            std::ptr::copy_nonoverlapping(new.as_ptr(), to as *mut u8, new.len());
+                            VirtualProtect(to as *mut c_void, new.len(), old, &mut old);
                         }
                     }
                     GATE.finish();
@@ -1851,6 +1856,42 @@ mod tests {
             super::offsets(&(1..=10).collect::<Vec<_>>()),
             "0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, 0x8 and 2 more"
         );
+    }
+
+    #[test]
+    fn near_addresses_cover_both_sides_at_high_aslr() {
+        let base = 0x7fff_f4f8_0000usize;
+        let size = super::BUILDS[0].1 as usize;
+        let bytes = super::HUD_MEM;
+        let addresses: Vec<_> = super::near_addresses(base, size, bytes).collect();
+        assert!(addresses[0] >= base + size);
+        assert!(
+            addresses
+                .iter()
+                .all(|&a| a % 0x10000 == 0 && (a + bytes <= base || a >= base + size))
+        );
+        assert!(addresses.iter().any(|&a| a + bytes <= base));
+        assert!(addresses.iter().all(|&a| if a < base {
+            base + size - a < 1 << 31
+        } else {
+            a + bytes - base < 1 << 31
+        }));
+    }
+
+    #[test]
+    fn hud_stubs_reach_the_image_from_below() {
+        let base = 0x7fff_f4f8_0000usize;
+        let block = base - 0x10000;
+        let at = block.wrapping_sub(base);
+        let (code, sites) = super::hud_stubs(1920, 1200, 2.0, at);
+        for (site, _, jump) in sites
+            .iter()
+            .filter(|s| super::HUD_SITES.iter().any(|h| h.0 == s.0))
+        {
+            let displacement = i32::from_le_bytes(jump[1..5].try_into().unwrap());
+            let target = (base + site + 5).wrapping_add_signed(displacement as isize);
+            assert!((block..block + code.len()).contains(&target));
+        }
     }
 
     #[test]

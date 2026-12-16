@@ -45,14 +45,31 @@ fn fetch<T: DeserializeOwned>(source: Source, suffix: &str) -> Result<T> {
         request = request.header("Accept", "application/json");
     }
     let name = source.name();
-    let response = request
+    let response = fresh(request)
         .send()
-        .with_context(|| format!("Checking {name} for releases"))?;
-    ensure!(
-        response.status().is_success(),
-        "{name} returned HTTP {}",
-        response.status()
-    );
+        .map_err(|error| unavailable(anyhow!(error).context(format!("Checking {name} for releases"))))?;
+    if !response.status().is_success() {
+        let status = response.status();
+        let detail = if status == reqwest::StatusCode::FORBIDDEN
+            && response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .and_then(|v| v.to_str().ok())
+                == Some("0")
+        {
+            let reset = response
+                .headers()
+                .get("x-ratelimit-reset")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("unknown");
+            format!("GitHub API rate limit exhausted (unix reset {reset})")
+        } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            "rate limited; retry later".to_owned()
+        } else {
+            format!("HTTP {status}")
+        };
+        return Err(unavailable(anyhow!("{name} returned {detail}")));
+    }
     serde_json::from_str(&response_text(response, 8 * 1024 * 1024)?)
         .with_context(|| format!("Parsing {name} release metadata"))
 }
@@ -97,14 +114,16 @@ fn info(source: Source, release: GitHubRelease, requested: Option<&str>) -> Resu
     // branded name only). Prefer the branded asset when present; if it is
     // present but malformed, fail instead of silently downgrading.
     let branded = format!("razka-{tag}-win64.zip");
-    let zip = if release
+    let upper = format!("RAZKA-{tag}-win64.zip");
+    let branded_assets: Vec<_> = release
         .assets
         .iter()
-        .any(|a| a.name.eq_ignore_ascii_case(&branded))
-    {
-        asset(&branded)?
-    } else {
-        asset(ASSET_NAME)?
+        .filter(|a| a.name.eq_ignore_ascii_case(&branded))
+        .collect();
+    let zip = match branded_assets.as_slice() {
+        [] => asset(ASSET_NAME)?,
+        [file] if file.name == branded || file.name == upper => asset(&file.name)?,
+        _ => bail!("Ambiguous branded release asset {branded}"),
     };
     let sums = asset(CHECKSUMS_NAME)?;
     ensure!(

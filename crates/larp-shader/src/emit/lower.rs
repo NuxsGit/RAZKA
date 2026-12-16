@@ -56,58 +56,10 @@ fn legacy_product(m: &mut Module, block: usize, a: V, b: V, fast: bool) -> V {
         return product;
     }
     let zero = m.f32(0);
-    // NVIDIA host float fast-path (ported from longroad 630bdb4 / VIctory-RTX 7ef45ba4):
-    // check only the non-constant factor when one factor is a finite non-zero normal constant;
-    // for two dynamic operands fall through to the 2-compare baseline instead of emitting
-    // FAbs + FAbs + FMin + OEQ (which bloats DXIL without helping).
-    if host_float_bits() & 2 != 0 {
-        let nonzero_normal = |x: V| m.float_k(x).is_some_and(|k| k.is_normal());
-        let asked = if nonzero_normal(a) {
-            Some(b)
-        } else if nonzero_normal(b) {
-            Some(a)
-        } else {
-            None
-        };
-        if let Some(asked) = asked {
-            let z = m.cmp(block, pred::OEQ, asked, zero);
-            return m.select(block, z, zero, product);
-        }
-    }
     let a_zero = m.cmp(block, pred::OEQ, a, zero);
     let b_zero = m.cmp(block, pred::OEQ, b, zero);
     let either_zero = m.bin(block, Bin::Or, a_zero, b_zero);
     m.select(block, either_zero, zero, product)
-}
-
-#[cfg(test)]
-#[test]
-fn host_float_bits_gating_and_legacy_mul_shortcut() {
-    assert_eq!(resolve_host_float_bits(0b111, false), 0);
-    assert_eq!(resolve_host_float_bits(0b111, true), 0b111);
-    assert_eq!(resolve_host_float_bits(0b101, true), 0b101);
-    assert_eq!(resolve_host_float_bits(0xff, true), 0b111);
-
-    let prev = set_test_host_float_bits(Some(0b010));
-    let mut m = Module::default();
-    let b = m.new_block();
-    let f32t = m.float();
-    let ptr = m.global("x", f32t, 3);
-    let dyn_x = m.load(b, ptr); // Inst(0)
-    let dyn_y = m.load(b, ptr); // Inst(1)
-    let norm = m.f32(2.0f32.to_bits());
-    let sub = m.f32(0x0000_0001);
-    // Normal constant shortcut: mul + cmp + select (3 insts -> Inst(4))
-    let r_norm = legacy_product(&mut m, b, dyn_x, norm, false);
-    // Subnormal constant falls back to 2-compare baseline (5 insts -> Inst(9))
-    let r_sub = legacy_product(&mut m, b, dyn_x, sub, false);
-    // Dynamic pair falls back to 2-compare baseline (5 insts -> Inst(14))
-    let r_dyn = legacy_product(&mut m, b, dyn_x, dyn_y, false);
-    set_test_host_float_bits(prev);
-
-    assert_eq!(r_norm, V::Inst(4));
-    assert_eq!(r_sub, V::Inst(9));
-    assert_eq!(r_dyn, V::Inst(14));
 }
 
 #[cfg(test)]
@@ -1261,10 +1213,6 @@ struct Lower<'a> {
     /// The queries of the sites with a candidate body, by site ordinal
     /// ([`rayquery::OpenQuery`]).
     ray_queries: HashMap<u32, rayquery::OpenQuery>,
-    /// The [`super::shader::USER_ZERO`] dword once loaded, and whether it is
-    /// being loaded ([`Self::user_at`]).
-    user_zero: Option<V>,
-    user_zero_loading: bool,
     /// `LARP_MESH_EXACT` for this lowering (off for every other stage).
     mesh_mode: MeshExact,
     /// Mesh: where the program's own counts are ([`super::meshexact::plan`]), while it holds.
@@ -3027,10 +2975,9 @@ fn lane_constant_masks(st: &Structured) -> bool {
     false
 }
 
-/// The widest wave the host GPU runs (0: not known â€“ no host-specific forms); see
+/// The widest wave the host GPU runs (0: not known - no host-specific forms); see
 /// [`set_host_max_wave`].
 static HOST_MAX_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static HOST_NVIDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HOST_IS_AMD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Tells the translator whether the host GPU is AMD's (`VendorId == 0x1002`):
@@ -3124,81 +3071,6 @@ pub fn bvh_fences_enabled() -> bool {
 /// (`0x887A0006`). From iceboerg00/larp-amd `5d7f95f`.
 pub fn heap_first_lane_enabled() -> bool {
     amd_switch("LARP_HEAP_FIRST_LANE")
-}
-
-/// Tells the translator that the host GPU is NVIDIA (enables opt-in bit-exact NVIDIA
-/// float forms ported from longroad 630bdb4 / VIctory-RTX 7ef45ba4 / foxhound).
-pub fn set_host_nvidia(on: bool) {
-    HOST_NVIDIA.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether the host GPU is NVIDIA's ([`set_host_nvidia`]).
-pub fn host_nvidia() -> bool {
-    HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-#[cfg(test)]
-thread_local! {
-    /// For tests on this thread: whether user-data rows add the host's zero
-    /// ([`user_zero_wanted`]), whatever the host and the stage.
-    pub(super) static TEST_USER_ZERO: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-/// Whether a program of `stage` adds the host's zero to its user-data rows: on NVIDIA, in the
-/// stages of a graphics pipeline (`super::shader::USER_ZERO`, LarpCity #2811); compute programs
-/// and other GPUs read their rows as before.
-fn user_zero_wanted(stage: HwStage) -> bool {
-    #[cfg(test)]
-    if let Some(wanted) = TEST_USER_ZERO.get() {
-        return wanted;
-    }
-    user_zero_for(host_nvidia(), stage)
-}
-
-/// [`user_zero_wanted`] on a host that is NVIDIA's (`nvidia`) or not.
-fn user_zero_for(nvidia: bool, stage: HwStage) -> bool {
-    nvidia && stage != HwStage::Cs
-}
-
-#[cfg(test)]
-thread_local! {
-    static TEST_HOST_FLOAT_BITS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn set_test_host_float_bits(bits: Option<u32>) -> Option<u32> {
-    TEST_HOST_FLOAT_BITS.replace(bits)
-}
-
-pub(crate) fn resolve_host_float_bits(raw_bits: u32, is_nvidia: bool) -> u32 {
-    if is_nvidia { raw_bits & 0b111 } else { 0 }
-}
-
-/// Bitmask of enabled host float fast-paths (bit 0: FMax/FMin, bit 1: legacy_mul,
-/// bit 2: med3 clamp). Opt-in on NVIDIA via `LARP_HOST_FLOAT=1` (or bitmask `1..7`);
-/// defaults to `0` (off) so existing shader caches and default lowering stay unchanged.
-pub fn host_float_bits() -> u32 {
-    #[cfg(test)]
-    if let Some(bits) = TEST_HOST_FLOAT_BITS.get() {
-        return bits & 0b111;
-    }
-    static ASKED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let bits = *ASKED.get_or_init(|| {
-        std::env::var("LARP_HOST_FLOAT")
-            .ok()
-            .and_then(|v| {
-                let s = v.trim();
-                if s == "0" || s.eq_ignore_ascii_case("off") {
-                    Some(0)
-                } else if s == "1" || s.eq_ignore_ascii_case("on") {
-                    Some(0b111)
-                } else {
-                    s.parse::<u32>().ok().map(|b| b & 0b111)
-                }
-            })
-            .unwrap_or(0)
-    });
-    resolve_host_float_bits(bits, HOST_NVIDIA.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 #[cfg(test)]
@@ -4260,8 +4132,6 @@ impl<'a> Lower<'a> {
             round16: &shared.round16,
             mode16: Some(0),
             ray_queries: HashMap::new(),
-            user_zero: None,
-            user_zero_loading: false,
             mesh_mode,
             mesh_plan,
             mesh_class,
@@ -5514,22 +5384,6 @@ impl<'a> Lower<'a> {
         };
         let entry = self.s.entry;
         let row = self.s.m.i32(index / 4);
-        // The row plus a dword the host sets to 0 (`USER_ZERO`, which says why).
-        let row = if self.user_zero_loading || !user_zero_wanted(self.x.native.stage) {
-            row
-        } else {
-            let zero = match self.user_zero {
-                Some(z) => z,
-                None => {
-                    self.user_zero_loading = true;
-                    let z = self.host_word(RootType::Other(super::shader::USER_ZERO), 0, 0);
-                    self.user_zero_loading = false;
-                    self.user_zero = Some(z);
-                    z
-                }
-            };
-            self.s.m.bin(entry, Bin::Add, row, zero)
-        };
         let r = self.s.op(
             entry,
             "cbufferLoadLegacy.i32",
@@ -6246,7 +6100,7 @@ impl<'a> Lower<'a> {
     /// the compare and select DXIL specifies gives either zero.
     fn max_min(&mut self, max: bool, a: V, b: V) -> V {
         let r = self.binary(if max { 35 } else { 36 }, a, b);
-        if self.fast_fp() || host_float_bits() & 1 != 0 {
+        if self.fast_fp() {
             return r;
         }
         let c = self.cur;
@@ -6576,28 +6430,6 @@ impl<'a> Lower<'a> {
             let hi = self.binary(35, a, b);
             let t = self.binary(36, hi, third);
             return self.binary(35, lo, t);
-        }
-        // Native clamp for med3(x, lo_const, hi_const) (ported from longroad 630bdb4 / Darner).
-        if host_float_bits() & 4 != 0 {
-            let k = [a, b, third].map(|x| self.s.m.float_k(x));
-            let ordered = match k {
-                [None, Some(x), Some(y)] => Some((a, b, third, x, y)),
-                [Some(x), None, Some(y)] => Some((b, a, third, x, y)),
-                [Some(x), Some(y), None] => Some((third, a, b, x, y)),
-                _ => None,
-            };
-            if let Some((v, k1, k2, x, y)) = ordered
-                && !x.is_nan()
-                && !y.is_nan()
-            {
-                let (lo, hi) = if x.total_cmp(&y).is_le() {
-                    (k1, k2)
-                } else {
-                    (k2, k1)
-                };
-                let raised = self.binary(35, v, lo);
-                return self.binary(36, raised, hi);
-            }
         }
         let c = self.cur;
         let lo = self.binary(36, a, b);
@@ -18123,19 +17955,5 @@ mod int_image_load_tests {
             !names.iter().any(|n| n == "dx.op.textureLoad.i32"),
             "{names:?}"
         );
-    }
-}
-
-#[cfg(test)]
-mod user_zero_tests {
-    use super::user_zero_for;
-    use crate::native::HwStage;
-
-    #[test]
-    fn only_nvidia_graphics_stages_add_the_host_zero() {
-        assert!(user_zero_for(true, HwStage::Ps));
-        assert!(user_zero_for(true, HwStage::Vs));
-        assert!(!user_zero_for(true, HwStage::Cs));
-        assert!(!user_zero_for(false, HwStage::Ps));
     }
 }

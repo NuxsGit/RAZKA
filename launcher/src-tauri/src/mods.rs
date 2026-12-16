@@ -251,8 +251,7 @@ pub fn validate_extra_dir(config: &Config, path: &Path) -> Result<PathBuf> {
         !reserved
             && ![&paths.data_dir, &paths.cache_dir, &paths.shader_replace]
                 .iter()
-                .any(|p| inside(p))
-            && !config.launch.mfg_unlocker.parent().is_some_and(inside),
+                .any(|p| inside(p)),
         "Choose a dedicated mods folder outside runtime, data and system folders"
     );
     ensure!(

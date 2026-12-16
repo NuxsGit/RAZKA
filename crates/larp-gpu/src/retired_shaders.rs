@@ -10,8 +10,7 @@ const RETIRED: &[&str] = &[
     "b7a81f5b96f4ca93.mesh",
     // Issue #109 / #123 / #31 / #63 / #80: orphaned foliage pixel replacements (paired with the
     // retired mesh shaders above) plus hand-written graphics-stage replacements whose constant-row
-    // user-data cbuffer reads bypass the #2811 NVIDIA USER_ZERO fix (black objects, red foliage
-    // flicker, and tree model swapping on NVIDIA).
+    // user-data cbuffer reads used a retired host layout (black objects and foliage flicker).
     "64ea0f3428db6a24.pixel",
     "6539386abadf88c7.pixel",
     "43e24028d4a1faef.pixel",

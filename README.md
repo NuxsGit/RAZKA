@@ -17,7 +17,7 @@
 ---
 
 > [!WARNING]
-> **Active development — current release: `v0.26.3+`.** RAZKA publishes tagged releases; see [Releases](https://github.com/NuxsGit/RAZKA/releases). Current open-world city baseline sits around **~50 FPS on the Xbox Series X profile**, with AMD-specific engineering focused on reaching **90 FPS native in the city on Series X (1080p, Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
+> **Active development — current release: `v0.26.4+`.** RAZKA publishes tagged releases; see [Releases](https://github.com/NuxsGit/RAZKA/releases). Current open-world city baseline sits around **~50 FPS on the Xbox Series X profile**, with AMD-specific engineering focused on reaching **90 FPS native in the city on Series X (1080p, Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
 
 **RAZKA** (by **NuxsDev**) is an AMD Radeon-focused fork of **VODKA** (originally created by **skuza**, a standalone Windows x64 fork of `larp`), an Xbox Series compatibility layer that runs a title from a copy you supply.
 
@@ -35,7 +35,8 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 - [ ] **RDNA 4 (`Navi 44` / `Navi 48`) Shader Fast-Path:** Unlock full `FAST_FP` (`0x1f`) and native `FP16` (`f16native`) DXIL compilation on RX 9000 GPUs while keeping safe `FAST_FP` masks on RDNA 2/3.
 - [ ] **Series X City Draw-Call & Culling Optimization (`series-x`):** Keep full Xbox Series X assets, LODs, crowd/traffic density, and draw distance while batching command-list submissions and tightening frustum/occlusion culling (`cullfirst`, `sendprep`) to eliminate CPU/driver draw-call bottlenecks at 90 FPS.
 - [ ] **Hybrid Quarter-Res DXR (`rt_mode = hybrid_quarter`):** Replace heavy local RT shadow passes on RDNA hardware with lightweight screen-space fallbacks and 1/4-resolution compute-denoised global illumination so Series X RT features stay viable at 90 FPS.
-- [ ] **16 GB VRAM Texture Pool Scaling:** Raise `texheap` and mip retention ceilings up to **14.5 GB** on 16 GB cards (such as the RX 9060 XT) to hold full Series X texture pools without high-speed city traversal stutters.
+- [ ] **16 GB VRAM Texture Pool Scaling:** Validate full Series X texture-pool retention during high-speed city traversal on 16 GB cards (such as the RX 9060 XT) without stutters.
+- [x] **Large-Card VRAM Headroom:** Bound the working budget to **14.5 GiB** on 16 GiB and larger cards before the normal target margin, leaving room for the driver, OS and DXGI while preserving the reported system budget.
 - [x] **AMD FidelityFX™ First (FSR 4 / FSR 3.1):** Selectable FSR upscaling with runtime negotiation, plus optional frame generation.
 
 ---
@@ -43,18 +44,18 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 ## 💻 Requirements
 
 - **Primary Development Target:** **AMD Radeon RDNA 4 (RX 9000 series, e.g. RX 9060 XT 16 GB)** with **Smart Access Memory (Resizable BAR) enabled in BIOS**.
-- **Supported / Upstream Baseline:** **AMD Radeon RDNA 2 and RDNA 3 (RX 6000 / RX 7000)** (experimental upstream support) and **NVIDIA GeForce RTX** (upstream tested baseline). Intel graphics remain unverified.
+- **Supported GPUs:** **AMD Radeon RDNA 2, RDNA 3 and RDNA 4 (RX 6000 / RX 7000 / RX 9000)** with at least **4 GiB of dedicated VRAM**. RAZKA is AMD-only: other GPU vendors and integrated/UMA adapters are refused at launch.
 - **Radeon Car Glass Shader Note:** On Radeon RX 6000 and 7000 cards, the launcher and game enable the car glass shader by default. If the driver crashes while preparing this shader, set `LARP_AMD_GLASS_PREPASS=0` before starting the launcher. The shader stays off by default on RX 9000 and unrecognized Radeon devices.
 - **OS & CPU:** Windows 10 or 11 x64 and an `x86-64-v3` CPU with **AVX2** (AMD Ryzen 3000/5000/7000/9000 or Intel Haswell+). For experimental Linux support, see the [Linux guide](linux/README.md).
 - **Graphics API:** Direct3D 12 GPU and driver with enhanced barriers, **Shader Model 6.6**, **Resource Binding Tier 3** for direct descriptor indexing, and support for **32-lane waves** (`Wave32`). Hardware ray tracing requires DXR. See [Direct3D 12 descriptor indexing requirements](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html#device-capability).
-- **Runtimes:** On Windows, **Microsoft Direct3D 12 Agility SDK 1.620.2** beside the executable. The downloader also offers **FidelityFX (FSR)**, **DLSS**, **Streamline**, and **SDL3** for the features you use.
+- **Runtimes:** On Windows, **Microsoft Direct3D 12 Agility SDK 1.620.2** beside the executable. The downloader offers only **AMD FidelityFX (FSR upscaling and 2× frame generation)** and **SDL3** in addition to Agility SDK.
 
 ---
 
 ## 🚀 Quick Start
 
 > [!NOTE]
-> Tagged RAZKA builds (`v0.26.3+`) are published on the [Releases](https://github.com/NuxsGit/RAZKA/releases) page (`RAZKA-vX.Y.Z-Setup.exe` installer and `razka-vX.Y.Z-win64.zip` portable archive). To try unreleased work, build directly from source (see [Build from source](#build-from-source)).
+> Tagged RAZKA builds (`v0.26.4+`) are published on the [Releases](https://github.com/NuxsGit/RAZKA/releases) page (`RAZKA-vX.Y.Z-Setup.exe` installer and `razka-vX.Y.Z-win64.zip` portable archive). To try unreleased work, build directly from source (see [Build from source](#build-from-source)).
 
 - **Per-user installation:** Download `RAZKA-vX.Y.Z-Setup.exe` and `SHA256SUMS.txt` from the same release. Verify the hash with `Get-FileHash -Algorithm SHA256 .\RAZKA-vX.Y.Z-Setup.exe` before running it. Upgrading an existing **VODKA** install reuses its folder, settings, saves, runtimes and caches, and migrates shortcuts to `razka-launcher.exe`.
 - **Portable installation:** Download `razka-vX.Y.Z-win64.zip` and `SHA256SUMS.txt`, verify the SHA-256 hash, and extract the archive into a writable folder **outside** your game directory, then run `razka-launcher.exe`. The archive also carries a byte-identical `vodka-launcher.exe` so older installs can self-update; the `vodka-win64.zip` release asset is the same ZIP under its pre-rebrand name.
@@ -65,7 +66,7 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 ### GUI Launcher
 
 1. Keep the launcher executable beside the runtime executable.
-2. Open **Play**, select your game folder, and install the recommended AMD components (**D3D12**, **FidelityFX / FSR**, **SDL3**) under **Runtimes** (leave NVIDIA features off on Radeon GPUs).
+2. Open **Play**, select your game folder, and install the recommended AMD components (**D3D12**, **FidelityFX / FSR**, **SDL3**) under **Runtimes**.
 3. Configure graphics options on **Play** and remap controls under **Settings → Controls** (or edit `bindings.ini` live during play).
 4. To watch opening videos, turn off **Settings → Game & Paths → Skip Intro Movies** before launching.
 5. **Version rollback:** Use **Settings → Game & Paths → Previous versions** to switch back to an eligible release from `v0.4.15` onward while preserving saves and caches.
@@ -75,6 +76,18 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 ### First-Person Camera
 
 First-person FOV requires the supported `1.0.2.1` game executable. Open **Settings → Graphics → First-person FOV** or press **F10 → Picture** in-game to select **Default** or **70° to 120°** (base horizontal angle on 16:9). Press **F7** to toggle camera modes on supported builds.
+
+### High-Refresh Displays (up to 240 FPS)
+
+The launcher, `settings.ini`, **F10 → Picture**, and `LARP_FRAME_RATE` support frame-rate caps up to **240 FPS**. RAZKA reports the current Windows primary-display refresh rate to the game (capped at 240 Hz), so a 120/144/165/240 Hz desktop can unlock the matching console frame intervals instead of being limited by the old fixed 60 Hz mode. Values above 240 from `LARP_FRAME_RATE` are clamped to 240; runtime waits also enforce the 240 FPS ceiling.
+
+With **FSR Frame Generation 2×**, pacing accounts for generated presentations: an uncapped or 240 FPS request uses at most 120 real frames plus 120 generated frames per second. Lower caps keep their real-frame rate (for example, 60 FPS real with 2× FG paces up to 120 presentations/s).
+
+A 240 FPS option is a **ceiling, not a performance guarantee**. Actual presented FPS depends on the monitor mode, VSync/tearing, CPU/GPU headroom, and FSR Frame Generation. No RX 9060 XT / Ryzen 5700X measurement is implied.
+
+### Experimental adaptive mip requests
+
+Set `LARP_ADAPTIVE_MIP_LIMITS=1` before launching to allow texture-request eligibility to grow after two frames slower than the configured real-frame interval (up to 4×). It returns to native limits as soon as pacing recovers or pauses, the frame interval changes, or VRAM / Windows commit / physical RAM pressure is detected. The option is **off by default**, requires a supported game build with a verified eligibility hook, and does not change the frame-rate ceiling.
 
 ### Linux Preview
 
@@ -86,6 +99,7 @@ Download the Direct3D 12 runtime, AMD FidelityFX (FSR), and SDL3 with pinned SHA
 
 ```powershell
 .\scripts\get-runtimes.ps1 -Components D3D12,FSR,SDL3
-$env:LARP_FSR_PATH = Join-Path$PWD.Path 'fsr'
-$env:LARP_RESOLUTION = '1920x1080'$env:LARP_FRAME_RATE = '90'
-.\razka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-x
+$env:LARP_FSR_PATH = Join-Path $PWD.Path 'fsr'
+$env:LARP_RESOLUTION = '1920x1080'
+$env:LARP_FRAME_RATE = '90'
+.\vodka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-x

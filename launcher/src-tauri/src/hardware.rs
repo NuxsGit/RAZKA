@@ -20,10 +20,19 @@ pub struct Hardware {
     /// DXGI PCI device id: lets the UI classify AMD generations natively
     /// (Navi 48 / Navi 44 = RDNA 4) instead of relying on the marketing name.
     pub device_id: Option<u32>,
-    vram_bytes: Option<usize>,
+    pub vram_bytes: Option<usize>,
     pub memory: Option<VideoMemory>,
     logical_cores: usize,
     os: String,
+}
+
+/// Lower rank wins. AMD is preferred over another high-performance adapter
+/// on hybrid/multi-GPU systems; non-AMD hardware remains a diagnostic fallback.
+fn adapter_rank(vendor_id: u32, software: bool, dedicated_bytes: usize) -> Option<u8> {
+    if software || dedicated_bytes == 0 {
+        return None;
+    }
+    Some(if vendor_id == 0x1002 { 0 } else { 1 })
 }
 
 #[cfg(windows)]
@@ -60,11 +69,17 @@ fn preferred_adapter() -> Option<(
                     .ok()
             })
             .filter_map(|adapter| adapter.GetDesc1().ok().map(|desc| (adapter, desc)))
-            .find(|(_, desc)| {
-                desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
-                    && (desc.DedicatedVideoMemory > 0
-                        || matches!(desc.VendorId, 0x10de | 0x1002 | 0x8086))
+            .filter_map(|item| {
+                let desc = &item.1;
+                adapter_rank(
+                    desc.VendorId,
+                    desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
+                    desc.DedicatedVideoMemory,
+                )
+                .map(|rank| (rank, item))
             })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, item)| item)
     }
 }
 
@@ -169,5 +184,18 @@ pub fn detect() -> Hardware {
         memory: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os: std::env::consts::OS.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::adapter_rank;
+
+    #[test]
+    fn amd_wins_over_other_hardware_but_software_never_does() {
+        assert_eq!(adapter_rank(0x1002, false, 16 << 30), Some(0));
+        assert_eq!(adapter_rank(0x10de, false, 16 << 30), Some(1));
+        assert_eq!(adapter_rank(0x1002, true, 16 << 30), None);
+        assert_eq!(adapter_rank(0x1002, false, 0), None);
     }
 }

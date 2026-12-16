@@ -5603,7 +5603,7 @@ impl Module {
     }
 
     fn raw_load_terms_offset(&self, v: V) -> Option<(Vec<V>, u32, bool)> {
-        // Peel the top-level 2 GiB Blackwell raw-buffer OOB clamp (`0x7fff_ffc0`,
+        // Peel the top-level 2 GiB raw-buffer OOB clamp (`0x7fff_ffc0`,
         // 64 KiB past `CONSTANTS_REACH = 0x7fff_0000`) when the inner address is
         // split solely via provably non-wrapping additions/ORs.
         if let Some(op) = self.op_of(v)

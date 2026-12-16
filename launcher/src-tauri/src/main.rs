@@ -308,10 +308,9 @@ const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("issues", "https://github.com/NuxsGit/RAZKA/issues"),
     ("adrenalin", "https://www.amd.com/en/products/software/adrenalin.html"),
     ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
-    ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
 
-/// The folder `vodka.exe` runs from (its runtimes, the MFG ini), or the
+/// The folder `vodka.exe` runs from (its runtimes and shader replacements), or the
 /// launcher's own folder when vodka.exe is not chosen yet.
 fn runtime_root(state: &Launcher, config: &Config) -> PathBuf {
     process::runtime_dir(&config.paths.larp_exe).unwrap_or_else(|_| state.base.clone())

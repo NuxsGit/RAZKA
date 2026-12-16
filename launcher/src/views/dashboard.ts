@@ -111,12 +111,9 @@ export function renderDashboard(model: DashboardModel): string {
   const fsr = resolveFsrSelection(config.launch.fsrVersion ?? 'auto', profile)
   const active = activeRadeonPreset(config.launch, values, profile)
   const activePreset = active ? radeonPreset(active, profile) : null
-  const currentFg = values.frame_generation ?? 'default'
   const shownFg = effectiveFgValue(values, model.hardware)
   const fgCap = frameGenerationCap(selectedFgGenerator(values), model.hardware)
-  const fgLimitHint = fgCap.reason === 'xessNonIntel'
-    ? tx('XeSS FG is capped at 2× outside Intel Arc')
-    : tx('Not supported by the FSR FG backend')
+  const fgLimitHint = tx('FSR Frame Generation supports 2× only.')
   const resolution = config.launch.resolution === 'default'
     ? (config.launch.console === 'series-x' ? '3840×2160' : '1920×1080')
     : config.launch.resolution.replace('x', '×')
@@ -126,17 +123,12 @@ export function renderDashboard(model: DashboardModel): string {
     : rt.verified === rt.total && rt.total > 0
       ? t('{0}/{1} runtimes verified', rt.verified, rt.total)
       : t('{0}/{1} runtimes · action needed', rt.verified, rt.total)
-  const xessSelected = values.upscaler === 'xess'
   const gameUpscaler = values.upscaler === 'off'
-  const fsrExplanation = xessSelected
-    ? t('XeSS compatibility mode is selected, not confirmed: the Console reports the provider actually loaded. If libxess.dll is missing, verify Intel XeSS in Runtimes or use Restore FSR Auto in the Radeon Control Center.')
-    : gameUpscaler
-      ? t('Game Default (TAAU) is selected. Choose an FSR target above to enable FidelityFX upscaling.')
-      : profile.isRdna4
-    ? t('Auto targets FSR 4 ML (WMMA / FP8) on this RDNA 4 GPU. If that provider is unavailable, the runtime reports its fallback to FSR 3.1.')
-    : profile.architecture === 'rdna3'
-      ? t('Auto targets FSR 3.1 with FP16 / DP4a on RDNA 3. Requesting FSR 4 falls back to FSR 3.1 because WMMA / FP8 requires RDNA 4.')
-      : t('Auto lets FidelityFX choose for this GPU: FSR 4 on RDNA 4 or FSR 3.1 on RDNA 3. Explicit FSR 4 requests fall back to FSR 3.1 outside RDNA 4.')
+  const fsrExplanation = gameUpscaler
+    ? t('Game Default (TAAU) is selected. Choose an FSR target above to enable FidelityFX upscaling.')
+    : profile.isRdna4
+      ? t('Auto targets FSR 4 ML (WMMA / FP8) on this RDNA 4 GPU. If that provider is unavailable, the runtime reports its fallback to FSR 3.1.')
+      : t('Auto uses AMD FSR 3.1 on this Radeon GPU. FSR 4 ML requires RDNA 4; other requests fall back to FSR 3.1.')
 
   return `
     <div class="dashboard-grid">
@@ -176,7 +168,7 @@ export function renderDashboard(model: DashboardModel): string {
       <section class="bento-card fsr-card" aria-label="${tx('FSR upscaling and frame generation')}">
         <div class="bento-head">
           <div><span class="card-kicker">FIDELITYFX SUPER RESOLUTION</span><h3>${tx('Upscaling & Frame Generation')}</h3></div>
-          <span class="tech-badge ${!xessSelected && !gameUpscaler && fsr.target === '4' ? 'crimson' : ''}" id="fsr-effective-badge" title="${tx('Requested provider target; the Console reports the loaded provider and any fallback')}">${xessSelected ? `XeSS · ${tx('target')}` : gameUpscaler ? 'TAAU' : `${fsr.fallback ? 'FSR 4 → 3.1' : esc(fsr.label)} · ${tx('target')}`}</span>
+          <span class="tech-badge ${!gameUpscaler && fsr.target === '4' ? 'crimson' : ''}" id="fsr-effective-badge" title="${tx('Requested provider target; the Console reports the loaded provider and any fallback')}">${gameUpscaler ? 'TAAU' : `${fsr.fallback ? 'FSR 4 → 3.1' : esc(fsr.label)} · ${tx('target')}`}</span>
         </div>
         <div class="fsr-version-row" role="radiogroup" aria-label="${tx('FSR version')}">
           ${([
@@ -194,7 +186,7 @@ export function renderDashboard(model: DashboardModel): string {
           <label class="compact-field"><span>${tx('Render quality')}</span>${model.upscalerModeControl}</label>
         </div>
         <div class="fg-row">
-          <div class="fg-label"><span>${tx('Frame Generation')}</span><small>${tx('FSR FG produces 1 interpolated frame (2×). Higher backend targets are shown but never faked.')}</small></div>
+          <div class="fg-label"><span>${tx('Frame Generation')}</span><small>${tx('FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.')}</small></div>
           <div class="fg-segmented" role="radiogroup" aria-label="${tx('Frame Generation multiplier')}">
             ${FG_RATE_VALUES.map(value => {
               const mult = fgRateToMultiplier(value)

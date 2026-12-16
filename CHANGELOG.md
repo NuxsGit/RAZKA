@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.26.4 - AMD/Ryzen runtime tuning and 240 Hz display pacing
+
+- Completed the 240 FPS path end to end: actual Windows display-refresh reporting (capped at
+  240 Hz), atomic startup/F10 frame-clock changes, environment clamping, and a presentation-aware
+  ceiling when FSR Frame Generation 2× is active. Added unit coverage for stale display commits,
+  caps above 240, high-refresh presets, and generated-frame pacing.
+- Ported selected vendor-neutral upstream improvements without restoring proprietary backends:
+  FidelityFX device-loss guards, bounded small-batch mip-drain indexing, less oversubscribed
+  `sendprep` splitting on 16-thread Ryzen CPUs, a descriptor-contention yield, and presenter-thread
+  recovery from accidental DXGI exclusive fullscreen.
+- Removed remaining proprietary-vendor wording from active launcher messages and replaced the
+  former vendor-specific compiler-thread throttle with an opt-in generic D3D12 background-thread
+  throttle (`LARP_THROTTLE_COMPILER=1`).
+- Scoped card constant-copy barriers to the affected upload/draw resources instead of issuing
+  global UAV barriers, and split FinalGather indirect clamps into six parts so native 5120×2160
+  full-rate grids (345,600 groups) no longer collapse into one clamped dispatch.
+- Reduced CPU bookkeeping in write-watch stripe selection, short copy-back spans, draw-range
+  merging, mip retirement and DirectStorage queue wakeup. SGD5 preparation now stops both packed
+  and raw scans promptly when its queue closes, reuses the inflate allocation with a fresh
+  dictionary per record, and reserves only up to the declared output size.
+- Bounded the working VRAM budget to **14.5 GiB** on 16 GiB and larger cards before the existing
+  target margin, preserving driver/OS/DXGI headroom. Smaller cards and lower `--card-budget`
+  overrides keep their previous effective budgets; telemetry still reports the real system budget.
+- Added experimental, opt-in `LARP_ADAPTIVE_MIP_LIMITS=1`: after two frames slower than the
+  configured real-frame interval, mip-request eligibility may scale up to 4× and returns
+  immediately to native limits on recovery, a pacing change/pause, or VRAM/host memory pressure.
+  It is off by default, shares one eligibility detour with diagnostics builds, and follows the
+  240 Hz / FSR Frame Generation real-frame clock. Also fixed the diagnostics add-entry trampoline
+  index after sharing that table.
+- Upstream triage remained selective: RTX/DLSS/thin-mode changes, scheduler assumptions without
+  the matching workers, whole-heap reserve rewrites, global thread suspension, `REALTIME`
+  priority, and DWM/service termination were not imported. Existing AMD/FSR paths, Ryzen pacing
+  and compatibility behavior remain in place. No RX 9060 XT / Ryzen 7 5700X benchmark is claimed;
+  the 240 Hz setting is a pacing ceiling, not a measured frame rate.
+
 ## 0.26.3 - Radeon Edition UI, FSR 4/CAS and fixed RAZKA updates
 
 > **Upgrading from v0.26.2:** that release still queried upstream VODKA and cannot discover this

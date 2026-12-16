@@ -86,7 +86,6 @@ pub(crate) fn class(pool: Pool) -> Class {
         | Pool::RayTracing
         | Pool::FrameGen
         | Pool::Sharpen
-        | Pool::RayReconstruction
         | Pool::Upload
         | Pool::ReadBack
         | Pool::Diagnostics
@@ -97,14 +96,30 @@ pub(crate) fn class(pool: Pool) -> Class {
 /// The budget the launch asked for, in bytes; 0: the system's.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 
+/// Largest working budget on cards with more memory. Before [`Figures::target`]'s
+/// own margin, 14.5 GiB leaves headroom for the driver, OS and DXGI's moving
+/// process budget instead of chasing roughly 15.5 GiB on a 16 GiB card.
+const BUDGET_MOST: u64 = (14 << 30) + (512 << 20);
+
+/// The working budget: the system budget, any lower launch request, and the
+/// large-card safety ceiling. `asked == 0` means no launch override.
+fn working_budget(system: u64, asked: u64) -> u64 {
+    let available = if asked == 0 {
+        system
+    } else {
+        system.min(asked)
+    };
+    available.min(BUDGET_MOST)
+}
+
 /// The launch names a budget of the card's memory (`larp run
 /// --card-budget`), in bytes: it takes the place of the system's where it
-/// is lower. Call before the title runs.
+/// is lower, bounded by [`BUDGET_MOST`]. Call before the title runs.
 pub fn ask(budget: Option<u64>) {
     ASKED.store(budget.unwrap_or(0), Relaxed);
     if let Some(b) = budget {
         tracing::info!(
-            "card memory: budget {} MB (--card-budget); the lower of it and the system's holds",
+            "card memory: budget {} MB (--card-budget); the lower of it, the system's and the 14.5 GiB ceiling holds",
             b >> 20
         );
     }
@@ -113,7 +128,8 @@ pub fn ask(budget: Option<u64>) {
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
-    /// The budget: the system's, or the launch's where that is lower.
+    /// The working budget: the system's, a lower launch request, and
+    /// [`BUDGET_MOST`], whichever is smallest.
     pub(crate) budget: u64,
     /// The system's own budget.
     pub(crate) system: u64,
@@ -204,11 +220,7 @@ pub(crate) fn fresh_figures() -> Option<Figures> {
     crate::host::host()
         .and_then(|h| h.video_memory())
         .map(|[system, used, ..]| Figures {
-            budget: if asked == 0 {
-                system
-            } else {
-                system.min(asked)
-            },
+            budget: working_budget(system, asked),
             system,
             used,
         })
@@ -580,7 +592,7 @@ fn placement_room_since(f: Figures, placed: u64, upscaler: bool) -> u64 {
 
 /// What the copies leave on a card under [`SHARE_UNDER`] for Ray
 /// Reconstruction or frame generation, past the fifth: their own targets
-/// and input copies, and what NGX and Streamline make for themselves, which
+/// and input copies, and what AMD FidelityFX makes for itself, which
 /// no pool names. An estimate, not a measurement: at a 1440p render the
 /// guides are about 100 MB and frame generation's input copies 30 to 45 MB
 /// a frame held, and the runtimes' own share is not reported.
@@ -588,7 +600,7 @@ const UPSCALER_ROOM: u64 = 512 << 20;
 
 /// The use the copies placed on the card may bring the card's to: four
 /// fifths of the budget, less [`UPSCALER_ROOM`] on a card under
-/// [`SHARE_UNDER`] with Ray Reconstruction or frame generation on. A copy
+/// [`SHARE_UNDER`] with frame generation on. A copy
 /// past it is placed in the PC's memory, which costs reads over the bus;
 /// past the budget the system pages and the device is removed.
 fn placement_cap(budget: u64, upscaler: bool) -> u64 {
@@ -600,10 +612,10 @@ fn placement_cap(budget: u64, upscaler: bool) -> u64 {
     }
 }
 
-/// Whether Ray Reconstruction or frame generation is on, so takes card
+/// Whether frame generation is on, so takes card
 /// memory of its own ([`placement_cap`]).
 fn upscaler_on() -> bool {
-    crate::rr::ready() || crate::dlssfg::generated_each() > 0
+    crate::framegen::generated_each() > 0
 }
 
 fn placement_room() -> u64 {
@@ -750,6 +762,29 @@ mod tests {
     const GIB: u64 = 1 << 30;
     /// A Series S-like budget: what the system gives an 8 GB card.
     const EIGHT_GB_BUDGET: u64 = 71 * GIB / 10;
+
+    #[test]
+    fn large_cards_cap_the_working_budget_without_hiding_the_system_budget() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(BUDGET_MOST, 14 * GIB + 512 * MIB);
+        for system in [0, EIGHT_GB_BUDGET, 8 * GIB, 12 * GIB, BUDGET_MOST] {
+            assert_eq!(working_budget(system, 0), system);
+        }
+        assert_eq!(working_budget(16 * GIB, 0), BUDGET_MOST);
+        assert_eq!(working_budget(24 * GIB, 0), BUDGET_MOST);
+        assert_eq!(working_budget(24 * GIB, 12 * GIB), 12 * GIB);
+        assert_eq!(working_budget(16 * GIB, 15 * GIB), BUDGET_MOST);
+        assert_eq!(working_budget(12 * GIB, 20 * GIB), 12 * GIB);
+
+        let f = Figures {
+            budget: working_budget(16 * GIB, 0),
+            system: 16 * GIB,
+            used: 0,
+        };
+        assert_eq!(f.system, 16 * GIB);
+        assert_eq!(f.target(), BUDGET_MOST - BUDGET_MOST / 32);
+        assert!(f.system - f.target() > 3 * GIB / 2);
+    }
 
     #[test]
     fn an_eight_gb_card_keeps_room_for_the_upscaler_and_frame_generation() {

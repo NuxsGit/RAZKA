@@ -96,7 +96,7 @@ Section "Install" SecInstall
   SetOutPath "$INSTDIR"
 
   ; Copy only the release payload; never delete user-downloaded runtimes
-  ; (dlss, fsr, streamline, D3D12, xess, mfg, mods, bindings.ini) on upgrade.
+  ; (fsr, D3D12, SDL3.dll, mods, bindings.ini) on upgrade.
   ; The portable ZIP's vodka-launcher.exe compatibility copy is excluded: the
   ; installed launcher is razka-launcher.exe.
   File /r /x "${LEGACY_LAUNCHER_EXE}" "${PAYLOAD}\*.*"

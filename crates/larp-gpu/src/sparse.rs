@@ -227,12 +227,8 @@ fn tier(device: &ID3D12Device) -> i32 {
     } else {
         0
     };
-    // NVIDIA's driver can exhaust GPU address mappings under vkd3d
-    // (PR #204). Leave Radeon and native Windows on their existing path.
-    let whole = std::env::var("LARP_WINE_NO_SPARSE").map_or_else(
-        |_| crate::host::on_wine() && larp_shader::emit::host_nvidia(),
-        |v| v.trim() != "0",
-    );
+    // Explicit diagnostic fallback for Wine/Proton mapping issues.
+    let whole = std::env::var("LARP_WINE_NO_SPARSE").is_ok_and(|v| v.trim() != "0");
     if whole && tier >= D3D12_TILED_RESOURCES_TIER_1.0 {
         tracing::info!(tier, "LARP_WINE_NO_SPARSE: using whole buffers");
         TIER.store(0, Ordering::Relaxed);

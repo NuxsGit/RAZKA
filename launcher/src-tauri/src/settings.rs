@@ -30,7 +30,6 @@ pub struct Definition {
 pub fn definitions() -> Vec<Definition> {
     SETTINGS
         .iter()
-        .filter(|def| !def.ini_only())
         .map(|def| Definition {
             key: def.key,
             label: def.label,
@@ -56,6 +55,24 @@ fn parse_value(def: &title::Setting, value: &str) -> Option<&'static str> {
     if value.eq_ignore_ascii_case(DEFAULT) {
         return Some(DEFAULT);
     }
+    if (def.target == title::Target::Upscaler
+        && (value.eq_ignore_ascii_case("dlss") || value.eq_ignore_ascii_case("xess")))
+        || (def.target == title::Target::FrameGenerator
+            && matches!(value.to_ascii_lowercase().as_str(), "dlss" | "xess" | "xefg"))
+    {
+        return Some("auto");
+    }
+    if def.target == title::Target::FrameGeneration {
+        if value.eq_ignore_ascii_case("off") {
+            return Some("off");
+        }
+        let n = value.trim().trim_end_matches(['x', 'X']).parse::<u32>().ok()?;
+        return match n {
+            0 => Some("off"),
+            1..=8 => Some("2x"),
+            _ => None,
+        };
+    }
     def.choices
         .iter()
         .find(|choice| choice.text.eq_ignore_ascii_case(value))
@@ -77,7 +94,7 @@ fn parse(text: &str) -> Values {
     {
         if let Some(def) = SETTINGS
             .iter()
-            .find(|def| !def.at_launch() && !def.ini_only() && def.key == key)
+            .find(|def| !def.at_launch() && def.key == key)
             && let Some(value) = parse_value(def, value)
         {
             if value == DEFAULT {
@@ -128,7 +145,7 @@ fn comment_only(line: &str) -> Option<String> {
 }
 
 fn rewrite(text: &str, changes: &Values) -> Result<String> {
-    let defs: HashMap<_, _> = SETTINGS.iter().filter(|def| !def.ini_only()).map(|def| (def.key, def)).collect();
+    let defs: HashMap<_, _> = SETTINGS.iter().map(|def| (def.key, def)).collect();
     for (key, value) in changes {
         let def = defs
             .get(key.as_str())
@@ -284,13 +301,13 @@ mod tests {
     }
 
     #[test]
-    fn ini_only_warp_is_preserved_but_unavailable_to_the_launcher() {
-        let text = "[picture]\nframe_warp = on ; local experiment\n";
-        assert!(definitions().iter().all(|d| d.key != "frame_warp"));
-        assert!(!parse(text).contains_key("frame_warp"));
-        let changes = Values::from([("reflex".into(), "on".into())]);
-        assert!(rewrite(text, &changes).unwrap().contains("frame_warp = on ; local experiment"));
-        assert!(rewrite(text, &Values::from([("frame_warp".into(), "on".into())])).is_err());
+    fn retired_vendor_settings_resolve_to_amd_only_choices() {
+        let values = parse("[picture]\nupscaler = dlss\nframe_generator = xess\nframe_generation = 8x\nreflex = on\n");
+        assert_eq!(values.get("upscaler").map(String::as_str), Some("auto"));
+        assert_eq!(values.get("frame_generator").map(String::as_str), Some("auto"));
+        assert_eq!(values.get("frame_generation").map(String::as_str), Some("2x"));
+        assert!(!values.contains_key("reflex"));
+        assert!(rewrite("[picture]\nframe_warp = on\n", &Values::from([("frame_warp".into(), "on".into())])).is_err());
     }
 
     #[test]

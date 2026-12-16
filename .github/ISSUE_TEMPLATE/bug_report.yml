@@ -30,7 +30,7 @@ body:
     id: driver
     attributes:
       label: GPU driver version
-      description: Include your driver name and version, such as NVIDIA, AMD Software or Mesa.
+      description: Include your driver name and version, such as AMD Software: Adrenalin Edition or Mesa/RADV.
       placeholder: "621.47"
     validations:
       required: true
@@ -65,7 +65,7 @@ body:
     id: settings
     attributes:
       label: Resolution, upscaler and frame generation
-      placeholder: 1920x1080, DLSS Quality, Frame Gen off
+      placeholder: 1920x1080, FSR Quality, Frame Gen 2x
     validations:
       required: true
 

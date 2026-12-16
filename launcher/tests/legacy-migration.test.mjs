@@ -31,7 +31,7 @@ const report = {
   backupDir: 'F:/RAZKA/backups/pre-migration-2026-12-13-12-00-00/<old>',
   legacyBackupDir: 'F:/VODKA/backups/legacy-launcher', importedFiles: 24, importedBytes: 4096,
   retainedFiles: 1, deployedFiles: 3, categories: ['configs', 'saves', 'shaderCache', 'launcher'],
-  adjustments: ['upscaler: dlss → fsr', 'rt_mode: → hybrid_quarter (added; runtime support pending)'],
+  adjustments: ['upscaler: dlss → auto', 'rt_mode: → hybrid_quarter (added; runtime support pending)'],
   warnings: ['foreign <pack> ignored'], cacheMode: 'copy', replacedLauncher: true,
   installDir: 'F:/VODKA', config: { paths: { larpExe: 'F:/VODKA/vodka.exe' }, launch: {}, theme: {}, language: 'fr' },
 }
@@ -44,7 +44,7 @@ test('migration defaults and Radeon detection match the opt-in contract', () => 
   assert.equal(isRadeon({ vendorId: 0x10de, gpu: 'AMD Radeon in a spoofed string' }), false)
   assert.equal(isRadeon({ vendorId: null, gpu: 'AMD Radeon' }), false)
   const source = readFileSync(new URL('../src/legacyMigration.ts', import.meta.url), 'utf8')
-  assert.match(source, /badge: 'AMD auto-adaptation'/)
+  assert.match(source, /badge: 'AMD-only cleanup'/)
   assert.match(source, /badge: 'Recommended'/)
   assert.match(source, /document\.body\.append\(dialog\)/)
   assert.match(source, /state\.busy \|\| state\.reloading/)
@@ -148,7 +148,7 @@ test('only symbolic-link creation failures offer the explicit copy fallback', ()
 test('final report escapes paths and lists backup, AMD changes and pending runtime support', () => {
   const html = renderLegacyReport(report, true)
   assert.match(html, /pre-migration-2026-12-13-12-00-00\/&lt;old&gt;/)
-  assert.match(html, /upscaler: dlss → fsr/)
+  assert.match(html, /upscaler: dlss → auto/)
   assert.match(html, /current runtime support is still pending/)
   assert.match(html, /foreign &lt;pack&gt; ignored/)
   assert.match(html, /Reloading launcher settings, paths, mods and PC Setup/)

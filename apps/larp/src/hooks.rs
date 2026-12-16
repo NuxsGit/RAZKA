@@ -506,7 +506,7 @@ fn backbuffer_budget(
             None => patch_backbuffer_budget(&sites, base, w, h, ui),
         };
         if enlarged && ready {
-            larp_hle::dlss::render_pools_ready(w, h);
+            larp_hle::upscaler::render_pools_ready(w, h);
         }
     });
 }
@@ -1454,87 +1454,42 @@ pub fn render_phases_create(blake3_hex: &str, base: usize) {
     }
 }
 
-/// `frame_game_state_ingame_tick_q` as it was.
-static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
-
-/// In place of `frame_game_state_ingame_tick_q(state)`: the function,
-/// between the driver's sleep with the start of a frame's simulation and
-/// that simulation's end (`larp_gpu::reflex`).
-extern "system" fn ingame_ticking(state: usize) -> usize {
-    // SAFETY: the function as it was; its caller passes the state alone.
-    let original: extern "system" fn(usize) -> usize =
-        unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
-    larp_hle::reflex::tick_begin();
-    let result = original(state);
-    larp_hle::reflex::tick_end();
-    result
-}
-
 /// `frame_post_frame_token` as it was.
 static POST_FRAME_TOKEN: AtomicUsize = AtomicUsize::new(0);
 
-/// In place of `frame_post_frame_token(token)`, which the render thread
-/// calls as it begins a frame: the frame takes its number
-/// (`larp_gpu::reflex`), a change of upscaler not yet taken asks for the
-/// title's frame reset (`larp_gpu::dlss` `render_frame_begins`), then
-/// the function, which posts the item the submit thread runs.
 extern "system" fn frame_token_posting(token: u64) -> u64 {
     // SAFETY: the function as it was.
     let original: extern "system" fn(u64) -> u64 =
         unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
-    larp_hle::reflex::frame_posted(token);
-    larp_hle::dlss::render_frame_begins();
+    larp_hle::upscaler::render_frame_begins();
     original(token)
 }
 
-/// Detours the title's in-game tick and its render thread's posting of a
-/// frame's token item in the image at `base`, if it is a build we have them
-/// for: the driver's low latency mode then decides when a frame's
-/// simulation starts, the frame's number goes with it to its present, and
-/// the render thread's frame begin is where the upscaler asks for a frame reset
-/// (the third place, the frame heaps' flip, is a heap event's hook). Call
-/// before the title runs.
-pub fn reflex(blake3_hex: &str, base: usize) {
-    let hooks = larp_game::hooks::hooks(blake3_hex);
-    const NO_TICK: &str = "Reflex's markers have no simulation and its sleep is not called";
-    const NO_POST: &str = "no present carries its tick's frame number, and a change of upscaler waits for the next start";
-    let places = [
-        (
-            "frame_game_state_ingame_tick_q",
-            hooks.and_then(|h| h.ingame_tick),
-            ingame_ticking as *const () as usize,
-            &INGAME_TICK,
-            NO_TICK,
-        ),
-        (
-            "frame_post_frame_token",
-            hooks.and_then(|h| h.post_frame_token),
+/// Hooks the render thread's frame begin, where an upscaler change requests
+/// the title's own frame reset before its end-of-frame tests.
+pub fn frame_begin(blake3_hex: &str, base: usize) {
+    let function = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.post_frame_token);
+    let Some(f) = function else {
+        tracing::warn!(
+            "hook: none for this build (frame_post_frame_token): an upscaler change waits for the next start"
+        );
+        return;
+    };
+    // SAFETY: hook table matches this exact mapped image; title threads are not running.
+    match unsafe {
+        larp_loader::detour(
+            base + f.rva,
+            f.entry,
+            f.rip_relative,
             frame_token_posting as *const () as usize,
             &POST_FRAME_TOKEN,
-            NO_POST,
+        )
+    } {
+        Ok(()) => larp_hle::upscaler::render_thread_hooked(),
+        Err(e) => tracing::warn!(
+            "hook: frame_post_frame_token at title+{:#x} not placed: {e}; an upscaler change waits for the next start",
+            f.rva
         ),
-    ];
-    for (name, function, replacement, original, without) in places {
-        let Some(f) = function else {
-            tracing::warn!("hook: none for this build ({name}): {without}");
-            continue;
-        };
-        // SAFETY: the table is for this exact image (its hash), mapped at
-        // `base`, and no title code runs yet.
-        match unsafe {
-            larp_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original)
-        } {
-            Ok(()) => {
-                tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
-                if std::ptr::eq(original, &POST_FRAME_TOKEN) {
-                    larp_hle::dlss::render_thread_hooked();
-                }
-            }
-            Err(e) => tracing::warn!(
-                "hook: {name} at title+{:#x} not placed: {e}; {without}",
-                f.rva
-            ),
-        }
     }
 }
 
@@ -2109,10 +2064,10 @@ static UPSCALER_CAPS: AtomicUsize = AtomicUsize::new(0);
 /// then where it picked the title's own upscaler (6) on a device that is
 /// not a Series S, FidelityFX (7) under the same condition on the caps as
 /// its Series S branch (0x40), read after the call (it fills them on first
-/// use), while the settings have DLSS or FSR as the title last took them
-/// (`larp_gpu::dlss` `answers`). FidelityFX is then answered by that.
+/// use), while the settings have FSR as the title last took them
+/// (`larp_gpu::upscaler` `answers`). FidelityFX is then answered by that.
 /// Conversely, when the title picks 7 (Series S's `FFX_FSR4`) while neither
-/// DLSS nor FSR is answering, fall back to 6 (native TAAU) so unsupported
+/// FSR is answering, fall back to 6 (native TAAU) so unsupported
 /// Xbox FSR4 ACO shaders do not fail or stall pipeline compilation.
 extern "system" fn upscaler_mode_picked() -> u32 {
     // SAFETY: what the detour stored before this could be reached: the
@@ -2122,14 +2077,14 @@ extern "system" fn upscaler_mode_picked() -> u32 {
     let picked = original();
     // SAFETY: the title's global, a byte in its mapped image.
     let caps = unsafe { (UPSCALER_CAPS.load(Ordering::Relaxed) as *const u8).read_volatile() };
-    let answered = if picked == 6 && caps & 0x40 != 0 && larp_hle::dlss::answers() {
+    let answered = if picked == 6 && caps & 0x40 != 0 && larp_hle::upscaler::answers() {
         7
-    } else if picked == 7 && !larp_hle::dlss::answers() {
+    } else if picked == 7 && !larp_hle::upscaler::answers() {
         6
     } else {
         picked
     };
-    larp_hle::dlss::mode_picked(picked, answered);
+    larp_hle::upscaler::mode_picked(picked, answered);
     answered
 }
 
@@ -2159,9 +2114,9 @@ pub(crate) fn title_tls_block() -> usize {
 /// The camera of the frame the calling thread draws, from the title's
 /// viewport record: the one `pass_postfx_chain_q` takes its upscaler's
 /// planes and field of view from, picked as it picks it (by the thread's
-/// flags). For frame generation (`larp_gpu::dlssfg`), which checks it
+/// flags). For frame generation (`larp_gpu::framegen`), which checks it
 /// against the dispatch.
-fn camera() -> Option<larp_hle::dlssfg::Camera> {
+fn camera() -> Option<larp_hle::framegen::Camera> {
     let (v, base, tls_index) = VIEWPORTS.get()?;
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
@@ -2190,7 +2145,7 @@ fn camera() -> Option<larp_hle::dlssfg::Camera> {
         let matrix = ((record + v.camera) as *const [[f32; 4]; 4]).read_volatile();
         let [near, far, fov_degrees, aspect] =
             ((record + v.perspective) as *const [f32; 4]).read_volatile();
-        Some(larp_hle::dlssfg::Camera {
+        Some(larp_hle::framegen::Camera {
             matrix,
             near,
             far,
@@ -2210,7 +2165,7 @@ pub fn camera_source(blake3_hex: &str, base: usize) -> bool {
         return false;
     };
     let _ = VIEWPORTS.set((viewports, base, tls_index));
-    larp_hle::dlssfg::set_camera_source(camera);
+    larp_hle::framegen::set_camera_source(camera);
     true
 }
 
@@ -2221,11 +2176,11 @@ static FSR_RENDER_SIZE: AtomicUsize = AtomicUsize::new(0);
 static RESET_SIZES: AtomicUsize = AtomicUsize::new(0);
 
 /// In place of `frame_reset_cb_output_render_size()`: what the settings ask
-/// of the upscaler is taken (`larp_gpu::dlss` `resetting`), then the function
+/// of the upscaler is taken (`larp_gpu::upscaler` `resetting`), then the function
 /// itself, which asks the upscaler's pick and render size, as does every
 /// callback of the reset after it.
 extern "system" fn reset_sizes() {
-    larp_hle::dlss::resetting();
+    larp_hle::upscaler::resetting();
     // SAFETY: what the detour stored before this could be reached: the
     // function as it was, which takes nothing and returns nothing.
     let original: extern "system" fn() =
@@ -2239,7 +2194,7 @@ extern "system" fn reset_sizes() {
 /// title's own renders at (its own upscaler renders at 0.6667 of the output
 /// on both consoles, its Series S branch here too).
 /// Scaled sizes use whole 16-pixel tiles. Native DLAA uses the exact
-/// output size (see `larp_gpu::dlss::render_size`).
+/// output size (see `larp_gpu::upscaler::render_size`).
 /// Series S DLAA is gated on the confirmed render pools and output above.
 /// A break at +0x2219650 can also happen at lower scales (issue #485).
 extern "system" fn fsr_render_size(
@@ -2255,7 +2210,7 @@ extern "system" fn fsr_render_size(
     let original: Original =
         unsafe { std::mem::transmute(FSR_RENDER_SIZE.load(Ordering::Acquire)) };
     original(fsr, width, height, out_width, out_height);
-    let (w, h) = larp_hle::dlss::render_size(out_width, out_height);
+    let (w, h) = larp_hle::upscaler::render_size(out_width, out_height);
     // SAFETY: the two results the title's function has just written.
     unsafe {
         width.write(w);
@@ -2290,10 +2245,10 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
         ),
         Err(e) => {
             println!(
-                "dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}",
+                "upscaler       not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}",
                 f.rva
             );
-            larp_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            larp_hle::upscaler::not_used("a hook of the title's upscaler was not placed");
             return false;
         }
     }
@@ -2304,7 +2259,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
     match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) } {
         Ok(()) => {
             tracing::debug!(
-                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
+                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by FSR",
                 f.rva
             );
             // The frame reset last: a change of the settings while the
@@ -2316,7 +2271,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
                 larp_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES)
             } {
                 Ok(()) => {
-                    larp_hle::dlss::reset_hooked(base + mode.reset_request);
+                    larp_hle::upscaler::reset_hooked(base + mode.reset_request);
                     tracing::debug!(
                         "hook: frame_reset_cb_output_render_size at title+{:#x} (LARP_UPSCALER): the settings' \
                          upscaler and render size taken at the title's frame reset",
@@ -2333,16 +2288,16 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
         }
         Err(e) => {
             println!(
-                "dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}",
+                "upscaler       not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}",
                 f.rva
             );
-            larp_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            larp_hle::upscaler::not_used("a hook of the title's upscaler was not placed");
             false
         }
     }
 }
 
-/// Detours `frame_upscaler_pick_mode` alone when neither DLSS nor FSR is
+/// Detours `frame_upscaler_pick_mode` alone when neither FSR is
 /// active, so Series S (`FFX_FSR4`) falls back cleanly to the title's native
 /// TAAU (6).
 pub fn upscaler_fallback(base: usize, mode: &larp_game::hooks::UpscalerMode) {
@@ -2997,16 +2952,14 @@ pub fn turn_limit(blake3_hex: &str, base: usize) {
     }
 }
 
-/// Mip streaming's decisions as they were, for the diagnostics counts
-/// (`larp_gpu::texevents::mips`): add entry, eligible, lower caps,
+/// Mip streaming's decisions as they were. Eligibility is shared with the
+/// adaptive limits hook. Diagnostics also follow add entry, lower caps,
 /// records' expiry, handle release, record init, owner band (the swap-in's
 /// count is taken by its replacement, `crate::mips`).
-#[cfg(feature = "diagnostics")]
 static MIP_COUNTS: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
 
 /// # Safety
 /// Slot `i` of [`MIP_COUNTS`] holds the function as it was, of type `F`.
-#[cfg(feature = "diagnostics")]
 unsafe fn mip_original<F: Copy>(i: usize) -> F {
     let at = MIP_COUNTS[i].load(Ordering::Acquire);
     // SAFETY: by the contract, a function pointer of type `F`.
@@ -3020,7 +2973,7 @@ unsafe fn mip_original<F: Copy>(i: usize) -> F {
 extern "system" fn mip_add_entry(job: u64, texinfo: u64, target: u64, prio: u64) -> u64 {
     use larp_hle::texevents::mips;
     // SAFETY: the function as it was (`mip_counts`).
-    let original: extern "system" fn(u64, u64, u64, u64) -> u64 = unsafe { mip_original(0) };
+    let original: extern "system" fn(u64, u64, u64, u64) -> u64 = unsafe { mip_original(1) };
     let queued = mips::queued(texinfo as usize);
     let outcome = original(job, texinfo, target, prio);
     mips::asked(texinfo as usize, target as u8, queued, outcome as u32);
@@ -3030,20 +2983,71 @@ extern "system" fn mip_add_entry(job: u64, texinfo: u64, target: u64, prio: u64)
 /// In place of `tex_mip_request_eligible_q(class, slot, job, target,
 /// force)`: the fifth argument is on the stack and is passed on there;
 /// the result is al.
-#[cfg(feature = "diagnostics")]
-extern "system" fn mip_eligible(class: u64, slot: u64, job: u64, target: u64, force: u64) -> u64 {
+extern "system" fn mip_eligible(
+    class: u32,
+    slot: u16,
+    job: *const u32,
+    target: u8,
+    force: u8,
+) -> u8 {
     // SAFETY: the function as it was (`mip_counts`).
-    let original: extern "system" fn(u64, u64, u64, u64, u64) -> u64 = unsafe { mip_original(1) };
+    let original: extern "system" fn(u32, u16, *const u32, u8, u8) -> u8 =
+        unsafe { mip_original(0) };
+    let local;
+    let job = if force == 0
+        && let Some(scale) = larp_gpu::frame::mip_limits::scale()
+    {
+        // SAFETY: 0x20CF700 takes one job off the free list and zeros
+        // these counters. Its owner fills it synchronously (0x1B2C36..
+        // 0x1B2C7B) before submission at 0x1B2C83. The only eligibility
+        // call (0x4F9A4C8) precedes the add-entry call (0x4F9A598) that
+        // updates the counters. The verified leaf reads just these
+        // three words and never stores the pointer (MipCounts::eligible).
+        // Only this invocation's stack copy changes. The original code
+        // still reads its own limits, and add-entry gets the real job.
+        local = unsafe { eligibility_job(job, |n| scale.count(n)) };
+        local.as_ptr()
+    } else {
+        job
+    };
     let result = original(class, slot, job, target, force);
-    larp_hle::texevents::mips::eligible(
-        class as u32,
-        slot as u16,
-        job as usize,
-        target as u8,
-        force as u8 != 0,
-        result as u8 != 0,
-    );
+    #[cfg(feature = "diagnostics")]
+    larp_hle::texevents::mips::eligible(class, slot, job as usize, target, force != 0, result != 0);
     result
+}
+
+/// # Safety
+/// The three counters of the job being filled are initialized and readable
+/// by the calling thread. No other job bytes need to be initialized.
+unsafe fn eligibility_job(job: *const u32, count: impl Fn(u32) -> u32) -> [u32; 0x94 / 4] {
+    const ENTRIES: usize = 0x70 / 4;
+    const PAGES: usize = 0x74 / 4;
+    const FRESH: usize = 0x90 / 4;
+    let mut local = [0; 0x94 / 4];
+    // SAFETY: only the fields named in the contract, never job padding.
+    unsafe {
+        local[FRESH] = count(job.add(FRESH).read_unaligned());
+        local[ENTRIES] = count(job.add(ENTRIES).read_unaligned());
+        local[PAGES] = job.add(PAGES).read_unaligned();
+    }
+    local
+}
+
+#[test]
+fn eligibility_job_only_transforms_the_two_request_counts() {
+    let mut job = [0xdead_beef; 0x94 / 4];
+    job[0x70 / 4] = 1536;
+    job[0x74 / 4] = 1025;
+    job[0x90 / 4] = 381;
+    let before = job;
+    // SAFETY: the fixture owns all three counters for the duration of the call.
+    let local = unsafe { eligibility_job(job.as_ptr(), |n| n / 3) };
+    assert_eq!(job, before);
+    let mut expected = [0; 0x94 / 4];
+    expected[0x70 / 4] = 512;
+    expected[0x74 / 4] = 1025;
+    expected[0x90 / 4] = 127;
+    assert_eq!(local, expected);
 }
 
 /// In place of `tex_stream_budget_lower_caps(&saved, shortfall, lo, hi)`.
@@ -3116,16 +3120,18 @@ extern "system" fn mip_set_band(owner: u64, band: u64) -> u64 {
     original(owner, band)
 }
 
-/// Diagnostics builds: detours mip streaming's decisions and the stream
-/// records' life in the image at `base`, if it is a build we have them
-/// for, for the counts that follow each mip slot and the stream memory's
-/// state (`larp_gpu::texevents::mips`). Call before the title runs.
-#[cfg(feature = "diagnostics")]
+/// Install one eligibility detour for adaptive limits and/or diagnostics.
+/// Only diagnostics follow the other decisions. Call before the title runs.
 pub fn mip_counts(blake3_hex: &str, base: usize) {
+    let adaptive = std::env::var("LARP_ADAPTIVE_MIP_LIMITS").as_deref() == Ok("1");
+    if !adaptive && !cfg!(feature = "diagnostics") {
+        return;
+    }
     let Some(m) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.mip_counts) else {
-        tracing::debug!("hook: none for this build (mip counts): mip slots are not followed");
+        tracing::warn!("hook: no mip eligibility hook for this build, keeping native limits");
         return;
     };
+    #[cfg(feature = "diagnostics")]
     larp_hle::texevents::mips::hooked(larp_hle::texevents::mips::Globals {
         slots: base + m.slots,
         classes: base + m.classes,
@@ -3141,16 +3147,20 @@ pub fn mip_counts(blake3_hex: &str, base: usize) {
         mip_bias: base + m.mip_bias,
         motion: base + m.motion,
     });
-    let detours: [(&str, &larp_game::hooks::Function, usize); 7] = [
+    let eligible = (
+        "tex_mip_request_eligible_q",
+        &m.eligible,
+        mip_eligible as *const () as usize,
+    );
+    #[cfg(not(feature = "diagnostics"))]
+    let detours = [eligible];
+    #[cfg(feature = "diagnostics")]
+    let detours = [
+        eligible,
         (
             "tex_mip_job_add_entry_q",
             &m.add_entry,
             mip_add_entry as *const () as usize,
-        ),
-        (
-            "tex_mip_request_eligible_q",
-            &m.eligible,
-            mip_eligible as *const () as usize,
         ),
         (
             "tex_stream_budget_lower_caps",
@@ -3184,6 +3194,13 @@ pub fn mip_counts(blake3_hex: &str, base: usize) {
         match unsafe {
             larp_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, &MIP_COUNTS[i])
         } {
+            Ok(()) if i == 0 && adaptive => {
+                larp_gpu::frame::mip_limits::enable();
+                tracing::info!("hook: adaptive mip limits enabled at title+{:#x}", f.rva);
+            }
+            Err(e) if i == 0 && adaptive => {
+                tracing::warn!("hook: adaptive mip limits unavailable, keeping native limits: {e}");
+            }
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (mip counts)", f.rva),
             Err(e) => tracing::debug!(
                 "hook: {name} at title+{:#x} not placed: {e} (mip counts)",

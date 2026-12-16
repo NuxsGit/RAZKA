@@ -105,35 +105,25 @@ test('older AMD and non-AMD cards never get RDNA 4-only capabilities', () => {
   assert.equal(radeonProfile(undefined).isAmd, false)
 })
 
-test('frame generation exposes off plus 2x through 8x', () => {
-  assert.equal(MAX_LAYER_FG_MULTIPLIER, 8)
-  assert.deepEqual([...FG_RATE_VALUES], ['default', '2x', '3x', '4x', '5x', '6x', '7x', '8x'])
-  assert.equal(fgRateToMultiplier('8x'), 8)
+test('AMD frame generation exposes Off and 2x only', () => {
+  assert.equal(MAX_LAYER_FG_MULTIPLIER, 2)
+  assert.deepEqual([...FG_RATE_VALUES], ['default', '2x'])
   assert.equal(fgRateToMultiplier('2x'), 2)
-  assert.equal(fgRateToMultiplier('default'), 0)
-  assert.equal(fgRateToMultiplier('off'), 0)
-  assert.equal(fgRateToMultiplier('9x'), 0)
-  assert.equal(fgRateToMultiplier('1x'), 0)
-  assert.equal(fgRateToMultiplier('abc'), 0)
+  for (const value of ['default', 'off', '3x', '8x', '1x', 'abc']) assert.equal(fgRateToMultiplier(value), 0)
 })
 
-test('per-backend FG caps stay truthful to the hardware', () => {
-  assert.deepEqual(frameGenerationCap('fsr', rx9060xt), { max: 2, reason: 'fsr2x' })
-  assert.deepEqual(frameGenerationCap('default', rx9060xt), { max: 2, reason: 'fsr2x' })
-  assert.deepEqual(frameGenerationCap('xess', rx9060xt), { max: 2, reason: 'xessNonIntel' })
-  assert.deepEqual(frameGenerationCap('xess', rtx5070), { max: 2, reason: 'xessNonIntel' })
-  assert.deepEqual(frameGenerationCap('xess', arcB580), { max: 8, reason: null })
-  assert.deepEqual(frameGenerationCap('dlss', rtx5070), { max: 8, reason: null })
-  assert.deepEqual(frameGenerationCap('default', rtx5070), { max: 8, reason: null })
+test('every current or legacy generator is capped to AMD FSR 2x', () => {
+  for (const generator of ['default', 'auto', 'fsr', 'dlss', 'xess']) {
+    for (const gpu of [rx9060xt, rtx5070, arcB580]) {
+      assert.deepEqual(frameGenerationCap(generator, gpu), { max: 2, reason: 'fsr2x' })
+    }
+  }
 })
 
-test('switching generator clamps only rates above the real cap', () => {
-  const fsrCap = frameGenerationCap('fsr', rx9060xt)
-  assert.equal(clampedFgValue('8x', fsrCap), '2x')
-  assert.equal(clampedFgValue('5x', fsrCap), '2x')
-  assert.equal(clampedFgValue('2x', fsrCap), null)
-  assert.equal(clampedFgValue('default', fsrCap), null)
-  assert.equal(clampedFgValue('8x', frameGenerationCap('dlss', rtx5070)), null)
+test('legacy multi-frame requests clamp to 2x and valid values stay untouched', () => {
+  const cap = frameGenerationCap('fsr', rx9060xt)
+  for (const rate of ['3x', '4x', '8x']) assert.equal(clampedFgValue(rate, cap), '2x')
+  for (const rate of ['2x', 'default', 'off']) assert.equal(clampedFgValue(rate, cap), null)
 })
 
 test('Radeon feature catalog separates runtime features from Adrenalin driver toggles', () => {
@@ -165,7 +155,6 @@ test('Radeon presets emit real settings.ini values', () => {
   const latency = radeonPreset('lowLatency', p)
   assert.equal(latency.settings.frame_generation, 'default')
   assert.equal(latency.settings.upscaler_mode, 'quality')
-  assert.equal('reflex' in latency.settings, false) // Reflex is NVIDIA-only
   const balanced = radeonPreset('balanced', p)
   assert.equal(balanced.id, 'balanced')
   assert.equal(balanced.settings.upscaler_mode, 'quality')

@@ -2748,14 +2748,25 @@ impl<T> Picks<T> {
 /// `ranges` in order, those that meet joined.
 fn joined(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
-    let mut out: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
-    for (start, end) in ranges {
-        match out.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => out.push((start, end)),
+    // Reuse the change snapshot under the heap lock. Write each span
+    // only when complete, always behind the next unread range.
+    let Some(&(mut start, mut end)) = ranges.first() else {
+        return ranges;
+    };
+    let mut kept = 0;
+    for i in 1..ranges.len() {
+        let (from, to) = ranges[i];
+        if from <= end {
+            end = end.max(to);
+        } else {
+            ranges[kept] = (start, end);
+            kept += 1;
+            (start, end) = (from, to);
         }
     }
-    out
+    ranges[kept] = (start, end);
+    ranges.truncate(kept + 1);
+    ranges
 }
 
 /// Whether one of the ranges of [`joined`] meets `[start, end)`.
@@ -3756,14 +3767,8 @@ impl State {
         self.targets.clear();
         let mut rtvs = std::mem::take(&mut self.scratch.rtvs);
         rtvs.clear();
-        let collect_rr =
-            crate::rr::gbuffer::active(self.target_handles.len(), self.depth_view.is_some());
-        let mut gb_slots = smallvec::SmallVec::<[(usize, u32); 8]>::new();
         for record in &self.target_views {
             let Some(texture) = crate::resource::host_resource(record.resource) else {
-                if collect_rr {
-                    gb_slots.push((0, 0));
-                }
                 // A typed null view (or a target without a host copy) still
                 // takes its slot: left out, the next live target would move
                 // into it and the pixel shader's outputs reach the wrong
@@ -3779,10 +3784,6 @@ impl State {
                 continue;
             };
             let desc = record.desc();
-            if collect_rr {
-                let fmt = desc.as_ref().map_or(0, |d| d.Format.0 as u32);
-                gb_slots.push((record.resource as usize, fmt));
-            }
             self.targets.push(record.resource as usize);
             #[cfg(feature = "diagnostics")]
             crate::capture::note_target(record.resource);
@@ -3790,23 +3791,15 @@ impl State {
         }
         self.depth = 0;
         self.depth_state = DEPTH_WRITE;
-        let mut gb_depth_fmt = 0u32;
         let dsv = self.depth_view.and_then(|record| {
             let texture = crate::resource::host_resource(record.resource)?;
             self.depth = record.resource as usize;
             let dd = record.depth_desc();
-            gb_depth_fmt = dd.as_ref().map_or(0, |d| d.Format.0 as u32);
             self.depth_state = depth_state(texture, dd.as_ref());
             #[cfg(feature = "diagnostics")]
             crate::capture::note_target(record.resource);
             Some(host.dsv(texture, dd.as_ref()))
         });
-        if collect_rr {
-            // Missing records and unrepresentable null views shift the host slots.
-            // Still show the binding to a probe, but never use it as a mapped pass.
-            let complete = rtvs.len() == self.target_handles.len();
-            crate::rr::gbuffer::bound(&gb_slots, self.depth, gb_depth_fmt, complete);
-        }
         self.targets_key = self
             .targets
             .iter()
@@ -3933,7 +3926,7 @@ impl State {
     }
 
     /// Something not of ours recorded into `list` and left it in a state of
-    /// its own (NGX, `crate::dlss`): as for a new list ([`Self::replay`]),
+    /// its own (AMD FidelityFX, `crate::upscaler`): as for a new list ([`Self::replay`]),
     /// the next draw or dispatch sets the heaps, root signatures and
     /// pipeline, and graphics fixed-function state is replayed before the next
     /// graphics draw.
@@ -4043,14 +4036,9 @@ impl State {
     ) -> u32 {
         use larp_shader::emit::{
             USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK, USER_VIEW_ADDRESS, USER_VIEW_BIAS,
-            USER_ZERO,
         };
         // Set between the parts of a large dispatch (`group_base`).
         if kind == USER_GROUP_BASE {
-            return 0;
-        }
-        // Added to the row of every other user-data read (`USER_ZERO`).
-        if kind == USER_ZERO {
             return 0;
         }
         // The pixels of the quad the draw enables ([`State::quad_pipeline`]).
@@ -5549,7 +5537,6 @@ impl State {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        self.observe_rr_dispatch(p);
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
         #[cfg(feature = "diagnostics")]
@@ -6631,82 +6618,6 @@ impl State {
         }
     }
 
-    fn probe_view_words(
-        &self,
-        compute: bool,
-        slot: u8,
-        table_offset_dwords: u32,
-        byte_offset: u64,
-        count: usize,
-    ) -> Vec<u32> {
-        let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
-            return Vec::new();
-        };
-        let Some(view) = crate::descriptor::view(table + u64::from(table_offset_dwords) * 4) else {
-            return Vec::new();
-        };
-        let want = (count * 4) as u64;
-        let addr = match view {
-            View::Constant(addr, size) => {
-                if byte_offset + want > u64::from(size) {
-                    return Vec::new();
-                }
-                addr
-            }
-            View::Placed(_, resource, desc) => {
-                const BUFFER: u32 = 1;
-                let size = u64::from(resource[4]) | (u64::from(resource[5]) << 32);
-                if resource[0] != BUFFER || byte_offset + want > size {
-                    return Vec::new();
-                }
-                u64::from(desc[10]) | (u64::from(desc[11]) << 32)
-            }
-            _ => match crate::descriptor::host::buffer_range(&view) {
-                Some((addr, size)) if byte_offset + want <= size => addr,
-                _ => return Vec::new(),
-            },
-        };
-        let mut bytes = vec![0u8; count * 4];
-        if !addr
-            .checked_add(byte_offset)
-            .is_some_and(|at| crate::host::read_into(at as *const u8, &mut bytes))
-        {
-            return Vec::new();
-        }
-        bytes
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-            .collect()
-    }
-
-    fn resolve_table_resource(&self, compute: bool, slot: u8, offset_dwords: u32) -> Option<usize> {
-        let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
-            return None;
-        };
-        let view = crate::descriptor::view(table + u64::from(offset_dwords) * 4)?;
-        let view = crate::descriptor::host::placed_texture(&view).unwrap_or(view);
-        match view {
-            View::Shader(r, _) | View::Unordered(r, ..) => Some(r),
-            _ => None,
-        }
-    }
-
-    fn observe_rr_dispatch(&self, p: &HostPipeline) {
-        if !crate::rr::ready() {
-            return;
-        }
-        if p.stages.iter().any(|s| s.shader.hash == "71883e40620a567a") {
-            let words = self.probe_view_words(true, 1, 152, 0, 120);
-            if !words.is_empty() {
-                crate::rr::note_view(&words);
-            }
-        }
-        if p.stages.iter().any(|s| s.shader.hash == "63381c3250b287fa")
-            && let Some(resource) = self.resolve_table_resource(true, 1, 56)
-        {
-            crate::rr::note_hit_distance(resource);
-        }
-    }
     /// The host slot of the title's slot that the table entry `u` names,
     /// made from the title's record, and the memory of its view made
     /// readable for the draw.
@@ -9181,9 +9092,6 @@ impl State {
             why("prepare failed");
             return false;
         }
-        if exec_kind == DISPATCH {
-            self.observe_rr_dispatch(p);
-        }
         // Any dispatch/mesh or storing draw could modify indirect buffers read later.
         if matches!(kind, DISPATCH | MESH) || p.stages.iter().any(|s| s.translated().stores) {
             list.bump_indirect_epoch();
@@ -10566,6 +10474,23 @@ mod picks_tests {
             }
         }
         by_id.into_iter().map(|(id, (f, t))| (id, f, t)).collect()
+    }
+
+    #[test]
+    fn joined_reuses_change_storage_and_keeps_gaps() {
+        let changes = vec![
+            (20, u64::MAX),
+            (8, 10),
+            (0, 4),
+            (1, 2),
+            (4, 8),
+            (0, 4),
+            (19, 21),
+        ];
+        let storage = changes.as_ptr();
+        let joined = super::joined(changes);
+        assert_eq!(joined, [(0, 10), (19, u64::MAX)]);
+        assert_eq!(joined.as_ptr(), storage);
     }
 
     #[test]

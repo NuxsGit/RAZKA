@@ -3,7 +3,6 @@ import type { Definition, LaunchOptions, PathCheckState, Paths, ProcessKind, Set
 const requiredPaths: Record<ProcessKind, (keyof Paths)[]> = {
   play: ['gameDir', 'larpExe', 'dataDir', 'cacheDir'],
   shaders: ['gameDir', 'larpExe', 'cacheDir'],
-  profile: ['larpExe'],
 }
 
 export function pathsReady(kind: ProcessKind, states: Record<keyof Paths, PathCheckState>): boolean {
@@ -64,7 +63,7 @@ export const pathFields: PathFieldMeta[] = [
   },
 ]
 
-export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer' | 'decimal' | 'dll'
+export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer' | 'decimal'
 
 export interface LaunchFieldMeta {
   key: keyof LaunchOptions
@@ -90,12 +89,6 @@ export const launchFields: LaunchFieldMeta[] = [
       ['series-s', 'Series S'],
       ['series-x', 'Series X'],
     ],
-  },
-  {
-    key: 'useMfgUnlocker',
-    label: 'Frame generation unlocker',
-    description: 'Enables DLSS frame generation on RTX 20, 30 and 40 series cards.',
-    control: 'toggle',
   },
   {
     key: 'perfOverlay',
@@ -250,28 +243,6 @@ export const launchFields: LaunchFieldMeta[] = [
     choices: pairChoices('5', '6', '7', '8'),
   },
   {
-    key: 'dlssPreset',
-    label: 'DLSS model preset',
-    description: 'Changes how DLSS rebuilds the image. Leave on Auto if unsure.',
-    control: 'select',
-    choices: [['default', 'Default (K)'], ...pairChoices('M', 'L', 'K', 'J', 'E', 'D', 'C', 'B', 'A')],
-  },
-  {
-    key: 'dlssInt8',
-    label: 'DLSS INT8 Acceleration (RTX 20/30)',
-    description: 'Speeds up DLSS on RTX 20 and 30 series cards. Replaces the frame generation unlocker when active.',
-    control: 'select',
-    choices: [
-      ['off', 'Off (Stock FP16)'],
-      ['auto-precision', 'Auto · Precision (INT8)'],
-      ['auto-performance', 'Auto · Performance (INT8 2:4)'],
-      ['m-int8', 'Preset M · Precision (INT8)'],
-      ['m-perf', 'Preset M · Performance (INT8 2:4)'],
-      ['l-int8', 'Preset L · Precision (INT8)'],
-      ['l-perf', 'Preset L · Performance (INT8 2:4)'],
-    ],
-  },
-  {
     key: 'mipBias',
     label: 'Texture Mip Bias',
     description: 'Lower values sharpen textures but may cause shimmer.',
@@ -313,12 +284,6 @@ export const launchFields: LaunchFieldMeta[] = [
     min: 0,
     placeholder: '256',
     unit: 'GB',
-  },
-  {
-    key: 'mfgUnlocker',
-    label: 'Custom MFG-Unlocker DLL',
-    description: 'Leave blank to use the built-in file.',
-    control: 'dll',
   },
   {
     key: 'ultimateEdition',
@@ -525,12 +490,10 @@ export const friendlyDescriptions: Record<string, string> = {
   frame_rate: 'Limits FPS for steadier motion.',
   upscaler: 'Boosts FPS by rendering fewer pixels.',
   upscaler_mode: 'Choose Quality for detail, Performance for speed or Native AA for full resolution.',
-  ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
   upscaler_sharpening: 'Adjusts edge sharpness after upscaling.',
   upscaler_sharpener: 'RCAS reduces halos. CAS brings out fine detail.',
   frame_generation: 'Adds extra frames for smoother motion.',
-  frame_generator: 'FSR and XeSS Frame Generation run at 2× on Radeon.',
-  reflex: 'Reduces the delay between input and what you see.',
+  frame_generator: 'AMD FSR Frame Generation runs at 2×.',
   texture_detail: 'Lower this if you run out of video memory.',
   motion_blur: 'Blurs movement to make it look smoother.',
   depth_of_field: 'Blurs objects outside the focus area.',
@@ -563,7 +526,6 @@ export interface SegmentedOption {
 export const titleSwitchOff: Partial<Record<string, string>> = {
   hdr: 'default',
   first_person: 'off',
-  ray_reconstruction: 'off',
 }
 
 export const automaticSwitchOptions: SegmentedOption[] = [
@@ -592,11 +554,9 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: '240', label: '240' },
   ],
   upscaler: [
-    { value: 'default', label: 'Auto' },
+    { value: 'default', label: 'Auto', matches: ['default', 'auto'] },
     { value: 'off', label: 'Game Default (TAAU)' },
-    { value: 'dlss', label: 'DLSS' },
     { value: 'fsr', label: 'FSR' },
-    { value: 'xess', label: 'XeSS' },
   ],
   upscaler_sharpener: [
     { value: 'default', label: 'RCAS', matches: ['default', 'rcas'] },
@@ -605,24 +565,10 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   frame_generation: [
     { value: 'default', label: 'Off', matches: ['default', 'off'] },
     { value: '2x', label: '2×' },
-    { value: '3x', label: '3×' },
-    { value: '4x', label: '4×' },
-    { value: '5x', label: '5×' },
-    { value: '6x', label: '6×' },
-    { value: '7x', label: '7×' },
-    { value: '8x', label: '8×' },
   ],
   frame_generator: [
-    { value: 'default', label: 'Auto' },
-    { value: 'dlss', label: 'DLSS' },
+    { value: 'default', label: 'Auto', matches: ['default', 'auto'] },
     { value: 'fsr', label: 'FSR' },
-    { value: 'xess', label: 'XeSS' },
-  ],
-  reflex: [
-    { value: 'default', label: 'Auto' },
-    { value: 'off', label: 'Off' },
-    { value: 'on', label: 'On' },
-    { value: 'boost', label: 'Boost' },
   ],
   texture_detail: [
     { value: 'default', label: 'Full', matches: ['default', 'full'] },
@@ -667,13 +613,7 @@ export const advancedGroups = [
 export const runtimeHighlights: Record<string, string> = {
   agility: 'Core D3D12',
   sdl: 'Window & Input',
-  dlss: 'RTX Upscaling',
-  'dlss-rr': 'RTX Ray Reconstruction',
-  'dlss-int8': 'RTX 20/30 INT8 Acceleration',
-  fsr: 'Universal FSR',
-  xess: 'Intel XeSS SR + FG',
-  streamline: 'DLSS Frame Gen + Reflex',
-  mfg: 'RTX 20/30/40 DLSS FG Unlocker',
+  fsr: 'FSR upscaling and frame generation',
 }
 
 /* Crisp 1.5px stroke monochrome SVG icons (100% inline, CSP 'self' compliant) */
@@ -711,19 +651,14 @@ export const icons = {
   winClose: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>`,
 }
 
-// Mirror the title presets. Runtime eligibility also requires working DLSS and
-// verified memory budgets for the output that the game actually creates.
-const seriesSNative = new Set(['1280x720', '1280x800', '1664x936', '1680x1050', '1920x1080', '1920x1200', '2560x1440'])
-
 function outputSize(profile: string, resolution: string): string {
   if (resolution !== 'default') return resolution
   return profile === 'series-s' ? '1920x1080' : '3840x2160'
 }
 
-export function allowsNative(profile: string, resolution: string, upscaler: string, nvidia: boolean): boolean {
-  if (profile !== 'series-s') return true
-  return nvidia && (upscaler === 'dlss' || upscaler === 'default')
-    && seriesSNative.has(outputSize(profile, resolution))
+/** Series X supports FSR Native AA; Series S stays on its Quality ceiling. */
+export function allowsNative(profile: string): boolean {
+  return profile !== 'series-s'
 }
 
 const renderScales = new Map([
@@ -731,14 +666,12 @@ const renderScales = new Map([
   ['balanced', 0.58], ['performance', 0.5], ['ultra performance', 1 / 3],
 ])
 
-// Preview the requested size. F9 reports the actual dispatch after any backend fallback.
-export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string, nvidia: boolean): string {
+// Preview the requested size. F9 reports the actual FSR dispatch.
+export function renderDimensions(profile: string, resolution: string, mode: string, upscaler: string): string {
   const output = outputSize(profile, resolution)
-  const backend = upscaler === 'default' ? (nvidia ? 'dlss' : 'fsr') : upscaler
-  const effective = mode === 'native' && !allowsNative(profile, resolution, upscaler, nvidia) ? 'quality' : mode
+  const effective = mode === 'native' && !allowsNative(profile) ? 'quality' : mode
   const scale = renderScales.get(effective)
-  if (!scale || !/^\d+x\d+$/.test(output) || !['dlss', 'fsr', 'xess'].includes(backend)) return ''
-  // Native AA keeps every output pixel; only downscaled backends need 16 px alignment.
+  if (!scale || !/^\d+x\d+$/.test(output) || upscaler === 'off') return ''
   const unit = scale === 1 ? 1 : 16
   return output.split('x').map(Number).map(side =>
     Math.max(1, Math.min(Math.floor(side / unit), Math.round(side * Math.fround(scale) / unit))) * unit
