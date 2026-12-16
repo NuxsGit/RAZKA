@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.5 - Ultrawide high-ASLR compatibility
+
+- Search for executable HUD and page-pool memory below the game image when allocation above it
+  is unavailable, fixing a possible loss of HUD scaling at high Windows ASLR addresses. Adapted
+  from skuza-oss/vodka #2830, thanks to @60un. Includes address-range and HUD-jump regression tests.
+- The change is covered by CI; no physical game or GPU validation is claimed for this release.
+
 ## 0.26.4 - AMD/Ryzen runtime tuning and 240 Hz display pacing
 
 - Completed the 240 FPS path end to end: actual Windows display-refresh reporting (capped at
