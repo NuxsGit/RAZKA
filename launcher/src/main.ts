@@ -2595,6 +2595,7 @@ function renderPane(): void {
 
   canvas.classList.toggle('is-console', tab === 'Console')
   canvas.classList.toggle('is-dashboard', tab === 'Play')
+  canvas.classList.toggle('is-setup', tab === 'Setup')
   pane.setAttribute('aria-labelledby', 'tab-' + tab)
 
   switch (tab) {

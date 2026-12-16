@@ -56,8 +56,9 @@ body::before { display: none; }
 /* A single, calm content column inspired by the reference launcher. */
 .workspace { background: #151515; border-radius: 10px 0 0 0; overflow: hidden; }
 .canvas-inner { max-width: 960px; padding: 24px 32px; }
-/* The dashboard can use the available width; other pages retain their readable measure. */
+/* Give the dashboard more room and let PC Setup use the full workspace. */
 .canvas.is-dashboard .canvas-inner { max-width: 1280px; }
+.canvas.is-setup .canvas-inner { max-width: none; }
 .page-head { align-items: flex-start; margin-bottom: 14px; }
 .page-head > div { min-width: 0; }
 .page-title { font-size: 25px; font-weight: 750; }
@@ -92,7 +93,16 @@ body::before { display: none; }
 /* Keep long translated navigation labels readable without widening the rail. */
 .nav-label { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 .nav-item { padding-block: 7px; }
-/* Runtime rows live inside a bordered card, unlike the unboxed setup rows. */
+/* PC checks and save rows are inside cards: inset their text and allow long
+   translated descriptions and actions to wrap without clipping. */
+.is-setup .runtimes-stack { min-width: 0; }
+.is-setup .runtime-row { padding: 14px 18px; }
+.is-setup .runtime-info, .is-setup .runtimes-summary, .is-setup .runtimes-top-actions { min-width: 0; }
+.is-setup .runtime-title, .is-setup .runtime-detail, .is-setup .runtime-files-note { overflow-wrap: anywhere; line-height: 1.45; }
+.is-setup .runtimes-top-actions .btn, .is-setup .runtime-actions .btn {
+  max-width: 100%; height: auto; min-height: 34px; white-space: normal; text-align: start;
+}
+/* Runtime rows live inside a bordered card. */
 #runtime-list .runtime-row { padding: 14px 18px; }
 #runtime-list .runtime-title-line, #runtime-list .runtime-info { min-width: 0; }
 #runtime-list .runtime-title, #runtime-list .runtime-detail { overflow-wrap: anywhere; }
@@ -105,7 +115,8 @@ body::before { display: none; }
 .actionbar { padding-inline: 18px; gap: 10px; }
 @media (max-width: 1100px) {
   .dashboard-more-content { grid-template-columns: minmax(0, 1fr); }
-  #runtime-list .runtime-row { grid-template-columns: minmax(0, 1fr); }
+  #runtime-list .runtime-row, .is-setup .runtime-row { grid-template-columns: minmax(0, 1fr); }
+  .is-setup .runtime-actions { justify-content: flex-start; align-items: flex-start; }
   #runtime-list .runtime-actions { justify-content: flex-start; }
 }
 @media (max-width: 860px) {

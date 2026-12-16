@@ -14,9 +14,16 @@ export interface ConsoleCounts {
 export function classifyLog(line: LogLine, kind?: ProcessKind): Pick<StoredLogLine, 'category' | 'level'> {
   const text = line.text.trim()
   const shaders = kind === 'shaders' || /^(?:PROGRESS |programs\s+\d+|containers\s+\d+|DXIL\s+|replaced\s+\d+|pipeline|shader)/i.test(text)
-  const error = line.source === 'stderr' || /\b(?:error|failed|failure|fatal|crash(?:ed)?|0x887a0005|0xc0000005)\b/i.test(text)
-  const warn = !error && /\b(?:warn(?:ing)?|fallback|falling back|mismatch|unsupported)\b/i.test(text)
-  return { category: shaders ? 'shaders' : 'game', level: error ? 'error' : warn ? 'warn' : 'info' }
+  // Rust tracing writes all severities to stderr. Trust its structured level
+  // first, not the stream or words like "error" in a successful INFO line.
+  const tracingLevel = text.match(/^(?:\d{4}-\d{2}-\d{2}T\S+\s+)?(TRACE|DEBUG|INFO|WARN|ERROR)\s+[\w:.-]+:/)?.[1]
+  if (tracingLevel) {
+    const level = tracingLevel === 'ERROR' ? 'error' : tracingLevel === 'WARN' ? 'warn' : 'info'
+    return { category: shaders ? 'shaders' : 'game', level }
+  }
+  const error = /\b(?:error|failed|failure|fatal|crash(?:ed)?|0x887a0005|0xc0000005)\b/i.test(text)
+  const warn = /\b(?:warn(?:ing)?|fallback|falling back|mismatch|unsupported)\b/i.test(text)
+  return { category: shaders ? 'shaders' : 'game', level: error ? 'error' : warn ? 'warn' : line.source === 'stderr' ? 'error' : 'info' }
 }
 
 export function filterLogs(lines: StoredLogLine[], filter: LogFilter, query = ''): StoredLogLine[] {
