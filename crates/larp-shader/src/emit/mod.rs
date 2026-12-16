@@ -767,8 +767,8 @@ pub enum GpuGeneration {
     Rdna4,
 }
 
-/// Classifies an AMD adapter from DXGI/Vulkan PCI IDs, allowing an explicit
-/// launcher override for unrecognized board IDs. The override is deliberately
+/// Classifies an AMD adapter from its PCI vendor/device IDs, allowing an
+/// explicit launcher override for unrecognized board IDs. The override is deliberately
 /// ignored on non-AMD vendors.
 pub fn gpu_generation(vendor: u32, device: u32, override_profile: &str) -> GpuGeneration {
     if vendor != 0x1002 {

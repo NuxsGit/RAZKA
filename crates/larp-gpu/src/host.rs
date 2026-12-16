@@ -2371,8 +2371,12 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
-        let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
-        let profile_override = std::env::var("LARP_GPU_PROFILE").unwrap_or_else(|_| "auto".into());
+        let profile_override = std::env::var("LARP_GPU_PROFILE")
+            .unwrap_or_else(|_| "auto".into())
+            .trim()
+            .to_ascii_lowercase();
+        let manual_profile = matches!(profile_override.as_str(), "rdna3" | "rdna4");
+        let rdna2 = amd && !manual_profile && larp_shader::emit::rdna2_device(desc.DeviceId);
         let generation = larp_shader::emit::gpu_generation(
             desc.VendorId,
             desc.DeviceId,
