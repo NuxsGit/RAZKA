@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased - AMD/Ryzen runtime tuning and 240 Hz display pacing
+## 0.26.4 - AMD/Ryzen runtime tuning and 240 Hz display pacing
 
 - Completed the 240 FPS path end to end: actual Windows display-refresh reporting (capped at
   240 Hz), atomic startup/F10 frame-clock changes, environment clamping, and a presentation-aware
