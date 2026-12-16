@@ -153,3 +153,13 @@ test('runtime card rows keep an inset and navigation labels can wrap', () => {
   assert.match(css, /#runtime-list\s+\.runtime-row\s*\{[^}]*padding:\s*14px\s+18px/s)
   assert.match(css, /\.nav-label\s*\{[^}]*white-space:\s*normal/s)
 })
+
+test('dashboard uses available space while startup window is centered', () => {
+  const css = readFileSync(new URL('../src/noir.css', import.meta.url), 'utf8')
+  const config = JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
+  const main = config.app.windows.find(window => window.label === 'main')
+  assert.equal(main.center, true)
+  assert.ok(main.width <= 1280 && main.height <= 720)
+  assert.match(css, /\.canvas\.is-dashboard\s+\.canvas-inner\s*\{[^}]*max-width:\s*1280px/s)
+  assert.match(css, /\.dashboard-facts\s*\{[^}]*margin-top:\s*auto/s)
+})

@@ -56,6 +56,8 @@ body::before { display: none; }
 /* A single, calm content column inspired by the reference launcher. */
 .workspace { background: #151515; border-radius: 10px 0 0 0; overflow: hidden; }
 .canvas-inner { max-width: 960px; padding: 24px 32px; }
+/* The dashboard can use the available width; other pages retain their readable measure. */
+.canvas.is-dashboard .canvas-inner { max-width: 1280px; }
 .page-head { align-items: flex-start; margin-bottom: 14px; }
 .page-head > div { min-width: 0; }
 .page-title { font-size: 25px; font-weight: 750; }
@@ -68,7 +70,7 @@ body::before { display: none; }
 .dashboard-grid .dashboard-more { order: 1; }
 .dashboard-grid .dashboard-shader-slot { order: 2; }
 .dashboard-grid .dashboard-facts { order: 3; }
-.fsr-card { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.fsr-card { padding: clamp(16px, 2vw, 24px); border: 1px solid var(--hairline); border-radius: 10px; background: var(--card); }
 .fsr-card .bento-head { align-items: center; padding-bottom: 12px; margin: 0; border-bottom: 1px solid var(--hairline); }
 .fsr-card .bento-head h3 { font-size: 14px; }
 .fsr-card .card-kicker { font-size: 9px; }
@@ -94,7 +96,11 @@ body::before { display: none; }
 #runtime-list .runtime-row { padding: 14px 18px; }
 #runtime-list .runtime-title-line, #runtime-list .runtime-info { min-width: 0; }
 #runtime-list .runtime-title, #runtime-list .runtime-detail { overflow-wrap: anywhere; }
-.dashboard-facts { margin-top: 6px; }
+.dashboard-facts { margin-top: auto; padding: 15px 2px 2px; flex-wrap: wrap; gap: 10px 20px; }
+.fsr-version { min-height: 58px; justify-content: center; }
+.fsr-explanation, .fg-label small, #latency-note { font-size: 11px; line-height: 1.45; }
+.fg-label small { max-width: 480px; }
+.compact-field .select-native { height: 38px; font-size: 12px; }
 .dashboard-play-button { min-width: 140px; height: 38px; padding: 0 20px; border-radius: 7px; font-size: 12px; letter-spacing: 0; }
 .actionbar { padding-inline: 18px; gap: 10px; }
 @media (max-width: 1100px) {
@@ -107,9 +113,11 @@ body::before { display: none; }
 }
 @media (max-width: 850px) {
   .canvas-inner { padding: 20px; }
+  .fsr-card { padding: 16px; }
 }
 @media (max-width: 600px) {
   .fsr-controls-row { grid-template-columns: 1fr; }
   .fg-row { align-items: flex-start; flex-direction: column; }
+  .latency-strip, .latency-strip > div { flex-wrap: wrap; }
   .dashboard-play-button { min-width: 95px; }
 }
