@@ -4565,4 +4565,7 @@ async function main(): Promise<void> {
 void main().catch(error => {
   if (!el('notice')) mountShell()
   setNotice(error, true)
+}).finally(() => {
+  // Also reveal startup errors rather than leaving the splash on screen.
+  void invoke('main_window_ready').catch(error => console.error('Startup readiness:', error))
 })

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAZKA.</title>
+  <link rel="stylesheet" href="/src/splashscreen.css" />
+</head>
+<body>
+  <main id="stage" class="is-playing">
+    <div id="camera-rig">
+      <svg
+        id="razka-svg"
+        viewBox="0 0 656 160"
+        width="100%"
+        preserveAspectRatio="xMidYMid meet"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-label="RAZKA. par NUXSDEV"
+      >
+        <defs>
+          <linearGradient id="specular-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
+            <stop offset="40%" stop-color="#ffffff" stop-opacity="0.18" />
+            <stop offset="50%" stop-color="#ffffff" stop-opacity="0.96" />
+            <stop offset="60%" stop-color="#f43f5e" stop-opacity="0.52" />
+            <stop offset="100%" stop-color="#f43f5e" stop-opacity="0" />
+          </linearGradient>
+
+          <linearGradient id="amd-liquid-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#ff2a4d" />
+            <stop offset="48%" stop-color="#e11d48" />
+            <stop offset="100%" stop-color="#9f1239" />
+          </linearGradient>
+
+          <linearGradient id="amd-liquid-back" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#fb7185" stop-opacity="0.72" />
+            <stop offset="100%" stop-color="#be123c" stop-opacity="0.9" />
+          </linearGradient>
+
+          <linearGradient id="glass-sheen-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24" />
+            <stop offset="35%" stop-color="#ffffff" stop-opacity="0.06" />
+            <stop offset="55%" stop-color="#ffffff" stop-opacity="0.18" />
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+          </linearGradient>
+
+          <clipPath id="clip-badge">
+            <rect x="110" y="121" width="132" height="25" rx="6" />
+          </clipPath>
+
+          <clipPath id="clip-azka">
+            <rect x="192" y="18" width="330" height="96" />
+          </clipPath>
+
+          <filter id="dot-glow-filter" x="-90%" y="-90%" width="280%" height="280%">
+            <feGaussianBlur stdDeviation="8" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+
+          <path id="glyph-R" d="
+            M 110 26 L 162 26 C 180 26 190 35 190 50 C 190 62 183 70 171 73
+            L 192 106 L 168 106 L 150 76 L 132 76 L 132 106 L 110 106 Z
+            M 132 43 L 132 60 L 157 60 C 164 60 168 57 168 51.5 C 168 46 164 43 157 43 Z
+          " />
+
+          <g id="glyphs-AZKA" fill-rule="evenodd">
+            <path d="M 231 26 L 253 26 L 284 106 L 261 106 L 255 89 L 228 89 L 222 106 L 200 106 Z M 242 46 L 234 72 L 249 72 Z" />
+            <path d="M 290 26 L 352 26 L 352 44 L 316 88 L 353 88 L 353 106 L 289 106 L 289 88 L 325 44 L 290 44 Z" />
+            <path d="M 364 26 L 386 26 L 386 58 L 414 26 L 440 26 L 406 63 L 442 106 L 415 106 L 392 77 L 386 84 L 386 106 L 364 106 Z" />
+            <path d="M 455 26 L 477 26 L 508 106 L 485 106 L 479 89 L 452 89 L 446 106 L 424 106 Z M 466 46 L 458 72 L 473 72 Z" />
+          </g>
+          <mask id="logo-mask">
+            <use href="#glyph-R" fill="white" fill-rule="evenodd" />
+            <use href="#glyphs-AZKA" fill="white" />
+            <rect x="516" y="84" width="22" height="22" rx="3" fill="white" />
+          </mask>
+        </defs>
+
+        <g id="r-group">
+          <use href="#glyph-R" fill="#ffffff" fill-rule="evenodd" />
+        </g>
+
+        <line id="seam-line" x1="192" y1="22" x2="192" y2="110" stroke="#f43f5e" stroke-width="2" />
+
+        <g clip-path="url(#clip-azka)">
+          <g id="azka-glyphs">
+            <use href="#glyphs-AZKA" fill="#ffffff" />
+          </g>
+        </g>
+
+        <g id="dot-group">
+          <use id="dot-halo-use" href="#dot-shape" fill="#f43f5e" filter="url(#dot-glow-filter)" />
+          <rect id="dot-shape" x="516" y="84" width="22" height="22" rx="3" fill="#f43f5e" />
+        </g>
+
+        <g mask="url(#logo-mask)" pointer-events="none">
+          <rect id="specular-rect" x="0" y="0" width="160" height="160" fill="url(#specular-grad)" />
+        </g>
+
+        <g id="badge-group">
+          <g clip-path="url(#clip-badge)">
+            <rect x="110" y="121" width="132" height="25" fill="rgba(255, 255, 255, 0.035)" />
+            <g id="liquid-level">
+              <path
+                id="liquid-wave-back"
+                d="M 46 128 Q 62 123 78 128 T 110 128 T 142 128 T 174 128 T 206 128 T 238 128 T 270 128 T 302 128 V 170 H 46 Z"
+                fill="url(#amd-liquid-back)"
+              />
+              <path
+                id="liquid-wave-front"
+                d="M 46 129 Q 62 134 78 129 T 110 129 T 142 129 T 174 129 T 206 129 T 238 129 T 270 129 T 302 129 V 170 H 46 Z"
+                fill="url(#amd-liquid-grad)"
+              />
+              <circle class="micro-bubble b1" cx="136" cy="144" r="1.4" fill="#ffffff" />
+              <circle class="micro-bubble b2" cx="182" cy="145" r="1.1" fill="#ffe4e6" />
+              <circle class="micro-bubble b3" cx="216" cy="143" r="1.5" fill="#ffffff" />
+            </g>
+          </g>
+
+          <g id="glass-shell" pointer-events="none">
+            <rect
+              x="110" y="121" width="132" height="25" rx="6"
+              fill="url(#glass-sheen-grad)"
+              stroke="rgba(255, 255, 255, 0.28)"
+              stroke-width="1"
+            />
+            <line
+              x1="118" y1="122.5" x2="234" y2="122.5"
+              stroke="rgba(255, 255, 255, 0.42)"
+              stroke-width="0.7"
+              stroke-linecap="round"
+            />
+          </g>
+
+          <text
+            id="badge-text"
+            x="176" y="137"
+            text-anchor="middle"
+            font-family="Inter, sans-serif"
+            font-weight="800"
+            font-size="9.5"
+            letter-spacing="1.8"
+            fill="#ffffff"
+          >PAR NUXSDEV</text>
+        </g>
+      </svg>
+    </div>
+  </main>
+
+  <script type="module" src="/src/splashscreen.ts"></script>
+</body>
+</html>

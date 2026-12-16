@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RAZKA",
-  "version": "0.26.8",
+  "version": "0.26.9",
   "identifier": "app.nuxsdev.razka",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -10,17 +10,32 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{
-      "label": "main",
-      "create": false,
-      "title": "RAZKA",
-      "decorations": false,
-      "width": 1360,
-      "height": 860,
-      "minWidth": 1024,
-      "minHeight": 680,
-      "backgroundColor": "#09090B"
-    }],
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "RAZKA",
+        "decorations": false,
+        "width": 1360,
+        "height": 860,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "backgroundColor": "#09090B"
+      },
+      {
+        "label": "splashscreen",
+        "create": false,
+        "url": "splashscreen.html",
+        "width": 640,
+        "height": 340,
+        "center": true,
+        "decorations": false,
+        "resizable": false,
+        "alwaysOnTop": true,
+        "backgroundColor": "#070708",
+        "skipTaskbar": true
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
@@ -30,6 +45,8 @@
     "publisher": "NuxsDev",
     "copyright": "Copyright (c) NuxsDev",
     "shortDescription": "RAZKA Radeon Edition launcher",
-    "icon": ["icons/icon.ico"]
+    "icon": [
+      "icons/icon.ico"
+    ]
   }
 }
