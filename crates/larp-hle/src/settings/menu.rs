@@ -161,13 +161,13 @@ fn hidden_with(
         && pick(index).is_some_and(|i| {
             def.choices
                 .get(i)
-                .map_or(true, |choice| choice.value == 1.0 && !native_available)
+                .is_none_or(|choice| choice.value == 1.0 && !native_available)
         });
     let fg_hidden = matches!(def.target, Target::FrameGeneration)
         && pick(index).is_some_and(|i| {
             def.choices
                 .get(i)
-                .map_or(true, |choice| choice.value > f64::from(fg_cap))
+                .is_none_or(|choice| choice.value > f64::from(fg_cap))
         });
     native_hidden || fg_hidden
 }
