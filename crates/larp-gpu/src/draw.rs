@@ -9081,7 +9081,6 @@ impl State {
             why("prepare failed");
             return false;
         }
-        if exec_kind == DISPATCH {}
         // Any dispatch/mesh or storing draw could modify indirect buffers read later.
         if matches!(kind, DISPATCH | MESH) || p.stages.iter().any(|s| s.translated().stores) {
             list.bump_indirect_epoch();
