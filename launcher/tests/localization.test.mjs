@@ -551,7 +551,8 @@ test('Radeon long-form copy is really translated and superseded keys are purged'
     }
     scan(root)
   }
-  assert.ok(longCopy.size >= 25, `expected the Radeon copy set, got ${longCopy.size}`)
+  // The dashboard deliberately omits its former promotional paragraph.
+  assert.ok(longCopy.size >= 24, `expected the Radeon copy set, got ${longCopy.size}`)
   const superseded = [
     'GitHub RAZKA / Report a bug',
     'Estimate on a 60 FPS real-frame baseline',

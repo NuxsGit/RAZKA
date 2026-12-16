@@ -1,4 +1,3 @@
-import heroUrl from '../assets/radeon-frontier.png'
 import { icons } from '../controls'
 import { t } from '../i18n'
 import {
@@ -105,24 +104,13 @@ export function renderUpscalingLatency(model: DashboardModel): string {
     <span id="latency-note">${estimate.assumed ? tx('Estimate on a {0} FPS real-frame baseline', Math.round(estimate.baselineFps)) : tx('Estimate from live present pacing')}</span>`
 }
 
-export function renderDashboard(model: DashboardModel): string {
+export function renderDashboard(model: DashboardModel, moreOpen = false): string {
   const { config, values, profile } = model
-  const running = !!model.process?.active && model.process.kind === 'play'
   const fsr = resolveFsrSelection(config.launch.fsrVersion ?? 'auto', profile)
   const active = activeRadeonPreset(config.launch, values, profile)
-  const activePreset = active ? radeonPreset(active, profile) : null
   const shownFg = effectiveFgValue(values, model.hardware)
   const fgCap = frameGenerationCap(selectedFgGenerator(values), model.hardware)
   const fgLimitHint = tx('FSR Frame Generation supports 2× only.')
-  const resolution = config.launch.resolution === 'default'
-    ? (config.launch.console === 'series-x' ? '3840×2160' : '1920×1080')
-    : config.launch.resolution.replace('x', '×')
-  const rt = model.runtimeStatus
-  const runtimeLabel = !rt.checked
-    ? t('Checking runtimes…')
-    : rt.verified === rt.total && rt.total > 0
-      ? t('{0}/{1} runtimes verified', rt.verified, rt.total)
-      : t('{0}/{1} runtimes · action needed', rt.verified, rt.total)
   const gameUpscaler = values.upscaler === 'off'
   const fsrExplanation = gameUpscaler
     ? t('Game Default (TAAU) is selected. Choose an FSR target above to enable FidelityFX upscaling.')
@@ -132,42 +120,9 @@ export function renderDashboard(model: DashboardModel): string {
 
   return `
     <div class="dashboard-grid">
-      <section class="bento-card dashboard-hero" style="--hero-image:url('${heroUrl}')" aria-label="${tx('Play dashboard')}">
-        <div class="hero-shade"></div>
-        <div class="hero-content">
-          <div class="hero-topline"><span class="tech-badge crimson">RED DEAD REDEMPTION</span><span class="tech-badge">${tx('Radeon optimized')}</span></div>
-          <div class="hero-copy">
-            <span class="hero-eyebrow">${running ? tx('Session in progress') : tx('Your frontier. Your frame rate.')}</span>
-            <h2>${running ? tx('Ride on.') : tx('The West, unleashed.')}</h2>
-            <p>${tx('Native RDNA paths, asynchronous shaders and FidelityFX — tuned without placebo toggles.')}</p>
-          </div>
-          <div class="hero-bottom">
-            <div class="hero-actions">
-              <button type="button" class="dashboard-play-button" id="topbar-launch" data-action="topbar-launch"${model.starting || model.stopping ? ' disabled' : ''}>
-                ${running ? icons.stop : icons.play}<span>${running ? tx('Stop') : tx('PLAY')}</span>
-              </button>
-              <button type="button" class="hero-shader-button" data-process="shaders" title="${tx('Translate and cache shaders before play')}">${icons.shaders}<span>${tx('Prepare shaders')}</span></button>
-            </div>
-            <div class="hero-session-meta">
-              <div><span>${tx('Active profile')}</span><strong>${esc(activePreset ? t(activePreset.shortName) : t('Custom'))}</strong></div>
-              <div><span>${tx('Output')}</span><strong class="mono">${esc(resolution)}</strong></div>
-              <button type="button" data-tab="Runtimes" class="hero-runtime-state"><span class="dot ${rt.checked && rt.verified === rt.total && rt.total > 0 ? 'ok' : 'warn'}"></span><span>${esc(runtimeLabel)}</span>${icons.arrowRight}</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section class="bento-card gpu-card" id="radeon-play-card" aria-label="${tx('Radeon GPU telemetry')}">
-        <div class="bento-head">
-          <div><span class="card-kicker">${tx('Graphics processor')}</span><h3>${esc(gpuName(model.hardware, profile))}</h3></div>
-          <button type="button" class="tech-badge clickable" data-tab="Radeon">${architectureLabel(profile)} ${icons.arrowRight}</button>
-        </div>
-        <div id="gpu-telemetry-body">${renderGpuTelemetry(model)}</div>
-      </section>
-
       <section class="bento-card fsr-card" aria-label="${tx('FSR upscaling and frame generation')}">
         <div class="bento-head">
-          <div><span class="card-kicker">FIDELITYFX SUPER RESOLUTION</span><h3>${tx('Upscaling & Frame Generation')}</h3></div>
+          <div><span class="card-kicker">${tx('Settings')}</span><h3>${tx('Upscaling & Frame Generation')}</h3></div>
           <span class="tech-badge ${!gameUpscaler && fsr.target === '4' ? 'crimson' : ''}" id="fsr-effective-badge" title="${tx('Requested provider target; the Console reports the loaded provider and any fallback')}">${gameUpscaler ? 'TAAU' : `${fsr.fallback ? 'FSR 4 → 3.1' : esc(fsr.label)} · ${tx('target')}`}</span>
         </div>
         <div class="fsr-version-row" role="radiogroup" aria-label="${tx('FSR version')}">
@@ -200,6 +155,17 @@ export function renderDashboard(model: DashboardModel): string {
         <div class="latency-strip"><span>${tx('Estimated display latency')}</span><div id="upscaling-latency">${renderUpscalingLatency(model)}</div><button type="button" class="icon-button" data-tab="Radeon" title="${tx('Open Radeon Control Center')}" aria-label="${tx('Open Radeon Control Center')}">${icons.arrowRight}</button></div>
       </section>
 
+      <details class="dashboard-more"${moreOpen ? ' open' : ''}>
+        <summary>${tx('Radeon')}</summary>
+        <div class="dashboard-more-content">
+      <section class="bento-card gpu-card" id="radeon-play-card" aria-label="${tx('Radeon GPU telemetry')}">
+        <div class="bento-head">
+          <div><span class="card-kicker">${tx('Graphics processor')}</span><h3>${esc(gpuName(model.hardware, profile))}</h3></div>
+          <button type="button" class="tech-badge clickable" data-tab="Radeon">${architectureLabel(profile)} ${icons.arrowRight}</button>
+        </div>
+        <div id="gpu-telemetry-body">${renderGpuTelemetry(model)}</div>
+      </section>
+
       <section class="bento-card presets-card" aria-label="${tx('One-click Radeon profiles')}">
         <div class="bento-head"><div><span class="card-kicker">${tx('One-click tuning')}</span><h3>${tx('Radeon profiles')}</h3></div><span class="tech-badge">1 CLICK</span></div>
         <div class="radeon-preset-grid">
@@ -216,6 +182,9 @@ export function renderDashboard(model: DashboardModel): string {
         </div>
         <p class="preset-disclaimer">${icons.info}<span>${tx('Profiles write RAZKA settings immediately. Adrenalin items are added to your driver checklist, never reported as applied.')}</span></p>
       </section>
+
+        </div>
+      </details>
 
       <div class="dashboard-shader-slot">${model.shaderResult}${model.shaderDrawer}</div>
       <footer class="facts-bar dashboard-facts" id="play-facts">${model.facts}</footer>
