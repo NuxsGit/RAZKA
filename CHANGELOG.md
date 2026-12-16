@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.7 - Responsive dashboard layout fix
+
+- Fixed the dashboard layout rule so the Radeon section stays below the quick settings rather
+  than collapsing into a narrow overlapping column. Cards wrap on smaller windows and sidebar
+  labels are truncated cleanly when needed.
+- Restored the compact sidebar at narrow widths. Added a layout regression guard and checked
+  the layout in a headless browser across desktop and narrow viewport sizes.
+
 ## 0.26.6 - Refined launcher design
 
 - Refined the launcher with a compact, rounded dark interface and a red, black and grey palette.
