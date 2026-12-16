@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.9 - RAZKA startup splash
+
+- Added a vector RAZKA splash screen with an animated liquid badge during startup.
+- The launcher waits for startup readiness, respects reduced-motion preferences, and has a fallback if the splash cannot finish.
+
 ## 0.26.8 - Runtime list visual fix
 
 - Restored comfortable spacing inside runtime cards and prevented long navigation labels from being truncated.

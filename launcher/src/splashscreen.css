@@ -1,0 +1,227 @@
+:root {
+  --bg-obsidian: #070708;
+  --razka-rose: #f43f5e;
+  --ease-studio: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.87, 0, 0.13, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background: var(--bg-obsidian);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 48%, rgba(244, 63, 94, 0.08) 0%, rgba(244, 63, 94, 0.02) 34%, transparent 66%),
+    var(--bg-obsidian);
+  transition: opacity 0.45s var(--ease-exit), transform 0.45s var(--ease-exit), filter 0.45s ease;
+}
+
+#stage.is-exiting {
+  opacity: 0;
+  transform: scale(1.03);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+#camera-rig {
+  width: clamp(220px, 76vw, 720px);
+  max-height: 82vh;
+  padding: clamp(8px, 2.5vw, 24px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#razka-svg {
+  width: 100%;
+  height: auto;
+  max-height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+/* États initiaux GPU */
+#r-group {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transform: translate3d(0, 14px, 0) scale3d(1.12, 1.12, 1);
+  will-change: transform, opacity;
+}
+
+#seam-line {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center center;
+  transform: scale3d(1, 0, 1);
+  will-change: transform, opacity;
+}
+
+#azka-glyphs {
+  opacity: 0;
+  transform: translate3d(-340px, 0, 0);
+  will-change: transform, opacity;
+}
+
+#dot-group {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center center;
+  transform: translate3d(0, -20px, 0) scale3d(1.35, 1.35, 1);
+  will-change: transform, opacity;
+}
+
+#dot-halo-use,
+#glass-shell,
+#badge-text,
+.micro-bubble {
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+#specular-rect {
+  opacity: 0;
+  transform: translate3d(-220px, 0, 0) skewX(-22deg);
+  will-change: transform, opacity;
+}
+
+#badge-group {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0);
+  will-change: transform, opacity;
+}
+
+#liquid-level {
+  transform: translate3d(0, 34px, 0);
+  will-change: transform;
+}
+
+/* Pause vivante : les vagues rouges bougent SEULES en boucle infinie */
+#liquid-wave-back {
+  animation: wave-slide-back 3.0s linear infinite;
+  will-change: transform;
+}
+
+#liquid-wave-front {
+  animation: wave-slide-front 2.2s linear infinite;
+  will-change: transform;
+}
+
+/* Chorégraphie complète sur 2.00s */
+#stage.is-playing #r-group       { animation: r-arrive        0.36s var(--ease-studio) 0.00s both; }
+#stage.is-playing #seam-line     { animation: seam-flash      0.42s var(--ease-studio) 0.24s both; }
+#stage.is-playing #azka-glyphs   { animation: azka-emerge     0.46s var(--ease-studio) 0.26s both; }
+#stage.is-playing #dot-group     { animation: dot-land        0.32s var(--ease-studio) 0.62s both; }
+#stage.is-playing #dot-halo-use  { animation: dot-glow        0.55s ease-out           0.62s both; }
+#stage.is-playing #specular-rect { animation: sheen-sweep     0.52s cubic-bezier(0.25, 1, 0.5, 1) 0.78s both; }
+#stage.is-playing #badge-group   { animation: badge-in        0.34s var(--ease-studio) 0.86s both; }
+#stage.is-playing #glass-shell   { animation: glass-lifecycle 1.12s ease-in-out        0.86s both; }
+#stage.is-playing #liquid-level  { animation: liquid-fill     0.72s cubic-bezier(0.22, 1, 0.36, 1) 0.94s both; }
+#stage.is-playing #badge-text    { animation: badge-text-fade 0.38s ease-out           1.28s both; }
+
+/* Micro-bulles qui continuent de remonter doucement pendant la pause */
+#stage.is-playing .b1 { animation: bubble-rise 1.9s ease-out 1.10s infinite; }
+#stage.is-playing .b2 { animation: bubble-rise 1.7s ease-out 1.35s infinite; }
+#stage.is-playing .b3 { animation: bubble-rise 2.1s ease-out 1.55s infinite; }
+
+@keyframes r-arrive {
+  0% { opacity: 0; transform: translate3d(0, 16px, 0) scale3d(1.14, 1.14, 1); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+}
+
+@keyframes seam-flash {
+  0% { opacity: 0; transform: scale3d(1, 0, 1); }
+  30% { opacity: 0.95; transform: scale3d(1, 1, 1); }
+  100% { opacity: 0; transform: scale3d(1, 1.05, 1); }
+}
+
+@keyframes azka-emerge {
+  0% { opacity: 0; transform: translate3d(-340px, 0, 0); }
+  15% { opacity: 1; }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes dot-land {
+  0% { opacity: 0; transform: translate3d(0, -20px, 0) scale3d(1.35, 1.35, 1); }
+  55% { opacity: 1; transform: translate3d(0, 2px, 0) scale3d(0.92, 0.92, 1); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+}
+
+@keyframes dot-glow {
+  0% { opacity: 0; }
+  35% { opacity: 0.85; }
+  100% { opacity: 0.16; }
+}
+
+@keyframes sheen-sweep {
+  0% { opacity: 0; transform: translate3d(-220px, 0, 0) skewX(-22deg); }
+  18% { opacity: 0.92; }
+  84% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate3d(740px, 0, 0) skewX(-22deg); }
+}
+
+@keyframes badge-in {
+  0% { opacity: 0; transform: translate3d(0, 8px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes glass-lifecycle {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  72% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes liquid-fill {
+  0% { transform: translate3d(0, 30px, 0); }
+  100% { transform: translate3d(0, -4px, 0); }
+}
+
+@keyframes wave-slide-front {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-64px, 0, 0); }
+}
+
+@keyframes wave-slide-back {
+  0% { transform: translate3d(-64px, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes bubble-rise {
+  0% { opacity: 0; transform: translate3d(0, 8px, 0) scale3d(0.6, 0.6, 1); }
+  35% { opacity: 0.65; }
+  100% { opacity: 0; transform: translate3d(0, -14px, 0) scale3d(1.1, 1.1, 1); }
+}
+
+@keyframes badge-text-fade {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+/* Respect the OS accessibility preference and leave a complete static mark. */
+@media (prefers-reduced-motion: reduce) {
+  #stage { transition: none; }
+  #stage.is-playing :is(#r-group, #azka-glyphs, #dot-group, #badge-group, #badge-text, #liquid-level) {
+    animation: none; opacity: 1; transform: none;
+  }
+  #stage.is-playing :is(#seam-line, #dot-halo-use, #specular-rect, #glass-shell, .micro-bubble) {
+    animation: none; opacity: 0;
+  }
+  #liquid-wave-back, #liquid-wave-front { animation: none; }
+}

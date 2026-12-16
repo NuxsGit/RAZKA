@@ -16,7 +16,7 @@ mod updater;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -589,6 +589,67 @@ fn webview_guidance_only_appears_when_runtime_detection_fails() {
     assert!(!other.contains("WebView2"));
 }
 
+#[derive(Default)]
+struct SplashState {
+    main_ready: AtomicBool,
+    finished: AtomicBool,
+}
+
+// Reveal the main window before removing the splash. If showing fails, leave
+// the splash intact; the watchdog can retry instead of hiding both windows.
+fn finish_splash(app: &AppHandle) -> Result<()> {
+    let state = app.state::<SplashState>();
+    if state.finished.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let main = app
+        .get_webview_window("main")
+        .context("Main window not found")?;
+    main.show()?;
+    let _ = main.set_focus();
+    state.finished.store(true, Ordering::Release);
+    if let Some(splash) = app.get_webview_window("splashscreen") {
+        let _ = splash.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn main_window_ready(
+    window: tauri::WebviewWindow,
+    state: State<'_, SplashState>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Only the main window can report readiness".into());
+    }
+    state.main_ready.store(true, Ordering::Release);
+    Ok(())
+}
+
+#[tauri::command]
+fn splash_can_close(
+    window: tauri::WebviewWindow,
+    state: State<'_, SplashState>,
+) -> Result<bool, String> {
+    if window.label() != "splashscreen" {
+        return Err("Only the splash window can query readiness".into());
+    }
+    Ok(state.main_ready.load(Ordering::Acquire))
+}
+
+#[tauri::command]
+fn close_splashscreen(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
+    if window.label() != "splashscreen"
+        || !app
+            .state::<SplashState>()
+            .main_ready
+            .load(Ordering::Acquire)
+    {
+        return Err("Splash transition not ready".into());
+    }
+    finish_splash(&app).map_err(|error| error.to_string())
+}
+
 fn main() {
     std::hint::black_box(BUILD_ID);
     tauri::Builder::default()
@@ -621,8 +682,27 @@ fn main() {
                 settings_io: Arc::default(),
                 runner: process::Runner::default(),
             });
-            let window = &app.config().app.windows[0];
+            app.manage(SplashState::default());
+            let splash_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "splashscreen")
+                .context("Splash window configuration missing")?;
+            // A missing splash must never prevent the launcher from opening.
+            let splash_created = tauri::WebviewWindowBuilder::from_config(app, splash_config)
+                .and_then(|builder| builder.data_directory(webview_data.clone()).build())
+                .is_ok();
+            let window = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .context("Main window configuration missing")?;
             let result = tauri::WebviewWindowBuilder::from_config(app, window)?
+                .visible(!splash_created)
                 .data_directory(webview_data)
                 .build();
             #[cfg(windows)]
@@ -630,9 +710,20 @@ fn main() {
                 show_window_error(error);
             }
             result?;
+            if splash_created {
+                let handle = app.handle().clone();
+                // Independent of both webviews: recover if JS fails or startup hangs.
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    let _ = finish_splash(&handle);
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<Launcher>();
                 // Probe the operation lock first: begin_close() latches the
@@ -649,6 +740,9 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            main_window_ready,
+            splash_can_close,
+            close_splashscreen,
             bootstrap,
             hardware_info,
             video_memory_info,
