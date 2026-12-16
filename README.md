@@ -35,7 +35,8 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 - [ ] **RDNA 4 (`Navi 44` / `Navi 48`) Shader Fast-Path:** Unlock full `FAST_FP` (`0x1f`) and native `FP16` (`f16native`) DXIL compilation on RX 9000 GPUs while keeping safe `FAST_FP` masks on RDNA 2/3.
 - [ ] **Series X City Draw-Call & Culling Optimization (`series-x`):** Keep full Xbox Series X assets, LODs, crowd/traffic density, and draw distance while batching command-list submissions and tightening frustum/occlusion culling (`cullfirst`, `sendprep`) to eliminate CPU/driver draw-call bottlenecks at 90 FPS.
 - [ ] **Hybrid Quarter-Res DXR (`rt_mode = hybrid_quarter`):** Replace heavy local RT shadow passes on RDNA hardware with lightweight screen-space fallbacks and 1/4-resolution compute-denoised global illumination so Series X RT features stay viable at 90 FPS.
-- [ ] **16 GB VRAM Texture Pool Scaling:** Raise `texheap` and mip retention ceilings up to **14.5 GB** on 16 GB cards (such as the RX 9060 XT) to hold full Series X texture pools without high-speed city traversal stutters.
+- [ ] **16 GB VRAM Texture Pool Scaling:** Validate full Series X texture-pool retention during high-speed city traversal on 16 GB cards (such as the RX 9060 XT) without stutters.
+- [x] **Large-Card VRAM Headroom:** Bound the working budget to **14.5 GiB** on 16 GiB and larger cards before the normal target margin, leaving room for the driver, OS and DXGI while preserving the reported system budget.
 - [x] **AMD FidelityFX™ First (FSR 4 / FSR 3.1):** Selectable FSR upscaling with runtime negotiation, plus optional frame generation.
 
 ---
@@ -83,6 +84,10 @@ The launcher, `settings.ini`, **F10 → Picture**, and `LARP_FRAME_RATE` support
 With **FSR Frame Generation 2×**, pacing accounts for generated presentations: an uncapped or 240 FPS request uses at most 120 real frames plus 120 generated frames per second. Lower caps keep their real-frame rate (for example, 60 FPS real with 2× FG paces up to 120 presentations/s).
 
 A 240 FPS option is a **ceiling, not a performance guarantee**. Actual presented FPS depends on the monitor mode, VSync/tearing, CPU/GPU headroom, and FSR Frame Generation. No RX 9060 XT / Ryzen 5700X measurement is implied.
+
+### Experimental adaptive mip requests
+
+Set `LARP_ADAPTIVE_MIP_LIMITS=1` before launching to allow texture-request eligibility to grow after two frames slower than the configured real-frame interval (up to 4×). It returns to native limits as soon as pacing recovers or pauses, the frame interval changes, or VRAM / Windows commit / physical RAM pressure is detected. The option is **off by default**, requires a supported game build with a verified eligibility hook, and does not change the frame-rate ceiling.
 
 ### Linux Preview
 
