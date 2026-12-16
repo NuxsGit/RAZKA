@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.10 - Dashboard layout and centered window
+
+- Better use of dashboard width, clearer controls and an anchored status summary.
+- Start the main window centered at a more compact default size; fixed the French frame-generation explanation.
+
 ## 0.26.9 - RAZKA startup splash
 
 - Added a vector RAZKA splash screen with an animated liquid badge during startup.

@@ -2,7 +2,7 @@
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
   "Turn on Frame Generation above to choose Auto or FSR.": "Activez la génération d’images ci-dessus pour choisir Auto ou FSR.",
-  "FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.": "FSR FG produces 1 interpolated frame (2×). Higher backend targets are shown but never faked.",
+  "FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.": "FSR FG produit une image interpolée (2×). Les anciennes demandes supérieures sont limitées à 2×.",
   "Choose Auto or FSR to adjust this.": "Choisissez Auto ou FSR pour ajuster ce réglage.",
   "Detect your old installation, remove retired vendor settings, and keep a timestamped backup of everything replaced.": "Détectez votre ancienne installation, supprimez les réglages d’anciens fabricants et conservez une sauvegarde datée de tout ce qui est remplacé.",
   "AMD FSR Frame Generation runs at 2×.": "La génération d’images AMD FSR fonctionne en 2×.",
