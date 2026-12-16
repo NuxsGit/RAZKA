@@ -15,11 +15,10 @@ registerHooks({
 })
 const { navigationIndex, renderChoices, renderSwitch, esc } = await import('../src/ui.ts')
 
-test('Play, shader preparation and driver profile require only their own validated paths', () => {
+test('Play and shader preparation require only their own validated paths', () => {
   const required = {
     play: ['gameDir', 'larpExe', 'dataDir', 'cacheDir'],
     shaders: ['gameDir', 'larpExe', 'cacheDir'],
-    profile: ['larpExe'],
   }
   for (let mask = 0; mask < 16; mask++) {
     const states = Object.fromEntries(required.play.map((key, i) =>
@@ -32,7 +31,6 @@ test('Play, shader preparation and driver profile require only their own validat
 
 test('binary switches preserve the exact Off writes and never absorb an Auto position', () => {
   assert.equal(titleSwitchOff.hdr, 'default')
-  assert.equal(titleSwitchOff.ray_reconstruction, 'off')
   assert.equal(titleSwitchOff.motion_blur, undefined)
   assert.equal(isBinarySwitchDef({ choices: ['off', 'on'] }), true)
   assert.equal(isBinarySwitchDef({ choices: ['off', 'on', 'boost'] }), false)

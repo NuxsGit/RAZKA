@@ -232,6 +232,7 @@ fn release_asset_name(asset_url: &str) -> Result<&str> {
     }
     if let Some(tag) = name
         .strip_prefix("razka-")
+        .or_else(|| name.strip_prefix("RAZKA-"))
         .and_then(|rest| rest.strip_suffix("-win64.zip"))
         && history::stable(tag).is_some()
     {
@@ -279,10 +280,48 @@ fn allowed_update_url(url: &str) -> bool {
     )
 }
 
+#[derive(Debug)]
+struct SourceUnavailable(anyhow::Error);
+
+impl std::fmt::Display for SourceUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for SourceUnavailable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+fn unavailable(error: anyhow::Error) -> anyhow::Error {
+    SourceUnavailable(error).into()
+}
+
+fn fresh(request: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
+    // GitHub's `/latest` edge response may be cached briefly. Always revalidate
+    // an explicit user check instead of accepting an intermediary's fresh copy.
+    request
+        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .header(reqwest::header::PRAGMA, "no-cache")
+}
+
 fn http_client(timeout: Duration) -> Result<Client> {
+    let redirect = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 10 {
+            return attempt.error("too many update redirects");
+        }
+        if allowed_update_url(attempt.url().as_str()) {
+            attempt.follow()
+        } else {
+            attempt.error("update redirect left the release hosts")
+        }
+    });
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(timeout)
+        .redirect(redirect)
         .user_agent(format!("RAZKA-Launcher/{CURRENT_VERSION}"))
         .build()
         .context("Creating HTTP client for updater")
@@ -342,9 +381,15 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 pub fn check() -> Result<UpdateInfo> {
     match check_source(Source::GitHub) {
         Ok(info) => Ok(info),
-        Err(github) => check_source(Source::Mirror).map_err(|mirror| {
-            anyhow!("Could not check for updates. GitHub: {github:#}. git.gtahub.st: {mirror:#}")
-        }),
+        // A reachable but malformed official release must fail closed. Falling
+        // back to an older mirror in that case would hide a real update behind
+        // the same false "up to date" class of bug as the old repository URL.
+        Err(github) if github.downcast_ref::<SourceUnavailable>().is_some() => {
+            check_source(Source::Mirror).map_err(|mirror| {
+                anyhow!("Could not check for updates. GitHub: {github:#}. git.gtahub.st: {mirror:#}")
+            })
+        }
+        Err(invalid) => Err(invalid),
     }
 }
 
@@ -396,8 +441,7 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let sums_resp = client
-        .get(checksums_url)
+    let sums_resp = fresh(client.get(checksums_url))
         .send()
         .context("Downloading SHA256SUMS.txt")?;
     ensure!(
@@ -417,8 +461,7 @@ fn download_verified_zip(
         0,
         info.asset_size,
     );
-    let mut response = client
-        .get(asset_url)
+    let mut response = fresh(client.get(asset_url))
         .send()
         .with_context(|| format!("Downloading {asset_name}"))?;
     ensure!(
@@ -427,6 +470,12 @@ fn download_verified_zip(
         response.status()
     );
     ensure!(allowed_update_url(response.url().as_str()), "Unexpected download host");
+    if let (Some(served), Some(published)) = (response.content_length(), info.asset_size) {
+        ensure!(
+            served == published,
+            "{asset_name} length differs from the release metadata: expected {published} bytes, server announced {served}"
+        );
+    }
     let total = response.content_length().or(info.asset_size);
     if let Some(len) = total {
         ensure!(len <= MAX_RELEASE_ZIP, "Update archive exceeds size limit");
@@ -524,12 +573,7 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
         ) => Some(clean),
         ("shader-replace", Some(file)) => {
             let name = file.as_os_str().to_str()?;
-            if name == "nvidia-od" {
-                let nested = iter.next()?.as_os_str().to_str()?;
-                if nested != "191ecaed66eea3b1.compute.dxil" {
-                    return None;
-                }
-            } else if !crate::pcsetup::release_shader_name(name) {
+            if !crate::pcsetup::release_shader_name(name) {
                 return None;
             }
             iter.next().is_none().then_some(clean)
@@ -732,7 +776,7 @@ mod tests {
             "shader-replace/0123456789abcdef.pixel.dxil ",
             "shader-replace/LPT9.dxil",
             "shader-replace/0123456789abcdef.pixel.dxil::$DATA",
-            "shader-replace/nvidia-od./191ecaed66eea3b1.compute.dxil",
+            "shader-replace/retired./191ecaed66eea3b1.compute.dxil",
         ] {
             assert!(allowed_release_entry(path).is_none(), "{path:?}");
         }

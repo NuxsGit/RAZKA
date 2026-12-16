@@ -1,9 +1,9 @@
 //! Sharpening of the upscaled picture, one strength for whichever upscaler
 //! answers the title's (the layer's settings, [`ask`]): FSR sharpens with
 //! its own RCAS, given the strength in its dispatch (`crate::fsr`), or writes
-//! to the same scratch target when AMD CAS is selected; DLSS
+//! to the same scratch target when AMD CAS is selected; FSR
 //! has no sharpening of its own, so a compute pass of ours runs directly on
-//! DLSS's output using either **AMD FidelityFX RCAS** (default, with
+//! FSR's output using either **AMD FidelityFX RCAS** (default, with
 //! anti-ringing + denoise) or **AMD FidelityFX CAS** (contrast-adaptive
 //! micro-contrast), selectable live via [`ask_mode`]. With the title's own
 //! upscaler nothing is sharpened.
@@ -20,7 +20,7 @@
 //!
 //! # Zero-copy dispatch ([`prepare_upscaled_target`], [`record_from`])
 //!
-//! FSR (CAS mode) or DLSS writes directly into our scratch UAV texture (`src`),
+//! FSR (CAS mode) or FSR writes directly into our scratch UAV texture (`src`),
 //! then this pass reads `src` (`SRV`) and writes the sharpened image into the
 //! title's `output` (`UAV`) with zero full-frame copy.
 
@@ -42,7 +42,7 @@ use crate::host::HostList;
 #[repr(u32)]
 pub enum Mode {
     /// AMD FidelityFX RCAS: analytical anti-ringing lobe bounds + single-pixel
-    /// noise damping (best default for DLSS + ray tracing).
+    /// noise damping (best default for FSR + ray tracing).
     Rcas = 0,
     /// AMD FidelityFX CAS: 3x3 contrast-adaptive micro-contrast sharpening.
     Cas = 1,
@@ -124,7 +124,7 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
         tracing::warn!(
-            "sharpening: compute sharpening given up for the run; DLSS stays unsharpened and FSR CAS uses its RCAS fallback: {why}"
+            "sharpening: compute sharpening given up for the run; FSR stays unsharpened and FSR CAS uses its RCAS fallback: {why}"
         );
     }
 }
@@ -476,7 +476,7 @@ impl Pass {
             ..Default::default()
         };
         let mut made: Option<ID3D12Resource> = None;
-        // SAFETY: plain creation of a texture; starts in UAV layout so DLSS can
+        // SAFETY: plain creation of a texture; starts in UAV layout so FSR can
         // write directly into it before RCAS/CAS sharpens into the title's output.
         let result = unsafe {
             device.CreateCommittedResource(
@@ -535,7 +535,7 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
         && support.Support2.0 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE.0 != 0
 }
 
-/// Prepares our scratch UAV texture for FSR or DLSS to write directly into when
+/// Prepares our scratch UAV texture for FSR to write directly into when
 /// sharpening is active, avoiding a full-frame CopyTextureRegion and barriers
 /// on the title's output texture. Returns the scratch texture paired with the
 /// captured strength and filter mode so `record_from` always runs with the
@@ -579,7 +579,7 @@ fn prepared(
     Some((host, pass, pipeline))
 }
 
-/// Runs RCAS or CAS sharpening reading directly from `src` (which FSR or DLSS just
+/// Runs RCAS or CAS sharpening reading directly from `src` (which FSR just
 /// wrote in `LAYOUT_UNORDERED_ACCESS`) and writing into the title's `output`
 /// (already in `LAYOUT_UNORDERED_ACCESS`), with zero full-frame copy.
 pub(crate) fn record_from(
@@ -743,8 +743,8 @@ pub fn status() -> String {
     if strength() <= 0.0 {
         return format!("Off (upscaler filter: {}).", mode().label());
     }
-    let upscaler = crate::dlss::upscaler();
-    if upscaler == crate::dlss::FSR && mode() == Mode::Cas {
+    let upscaler = crate::upscaler::upscaler();
+    if upscaler == crate::upscaler::FSR && mode() == Mode::Cas {
         match FSR_CAS_FALLBACK.load(Relaxed) {
             1 => return "AMD CAS unavailable; FSR's internal RCAS fallback is active.".to_owned(),
             2 => return "AMD CAS unavailable; unsharpened FSR fallback copy is active.".to_owned(),
@@ -766,18 +766,18 @@ pub fn status() -> String {
     if let Some(why) = GIVEN_UP.get() {
         return format!("{} failed: {why}.", mode().label());
     }
-    match upscaler {
-        crate::dlss::DLSS if LAST_UPSCALED.load(Relaxed) != 0 => {
-            let space = if HDR.load(Relaxed) {
-                "linear HDR"
-            } else {
-                "SDR"
-            };
-            format!("{} on DLSS's picture ({space}).", mode().label())
-        }
-        crate::dlss::DLSS => format!("{} on DLSS's picture.", mode().label()),
-        crate::dlss::FSR => "FSR's own sharpening (RCAS).".to_owned(),
-        _ => "The title's own upscaler is not sharpened.".to_owned(),
+    if upscaler == crate::upscaler::FSR && LAST_UPSCALED.load(Relaxed) != 0 {
+        let space = if HDR.load(Relaxed) {
+            "linear HDR"
+        } else {
+            "SDR"
+        };
+        return format!("{} on FSR's picture ({space}).", mode().label());
+    }
+    if upscaler == crate::upscaler::FSR {
+        "FSR's own sharpening (RCAS).".to_owned()
+    } else {
+        "The title's own upscaler is not sharpened.".to_owned()
     }
 }
 

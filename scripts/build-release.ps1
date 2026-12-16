@@ -290,9 +290,6 @@ function Get-ShaderOutput([IO.FileInfo]$source, [string]$name) {
     $output
 }
 
-# Only this compute shader has an unoptimized Blackwell variant. Keep the
-# relative paths explicit so an old or unrelated output cannot enter the ZIP.
-$shadowName = '191ecaed66eea3b1.compute.dxil'
 $shaderFiles = [ordered]@{}
 foreach ($source in $sources) {
     $name = if ($source.Extension -eq '.hlsl') {
@@ -301,14 +298,7 @@ foreach ($source in $sources) {
         $source.Name
     }
     $shaderFiles[$name] = Get-ShaderOutput $source $name
-    if ($name -eq $shadowName) {
-        $odName = "nvidia-od/$shadowName"
-        $od = Get-ShaderOutput $source $odName
-        if ((Get-FileHash -LiteralPath $od.FullName).Hash -eq (Get-FileHash -LiteralPath $shaderFiles[$name].FullName).Hash) {
-            throw "Blackwell shader '$odName' is identical to the optimized shader. Rebuild before packaging."
-        }
-        $shaderFiles[$odName] = $od
-    }
+
 }
 
 $package = 'vodka-win64'
@@ -354,16 +344,6 @@ if (Test-Path -LiteralPath $release) {
         }
         if ($item.PSIsContainer -and $subfolders.ContainsKey($item.Name)) {
             foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Force) {
-                if ($item.Name -eq 'shader-replace' -and $file.PSIsContainer -and $file.Name -eq 'nvidia-od' -and
-                    -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                    foreach ($od in Get-ChildItem -LiteralPath $file.FullName -Force) {
-                        if ($od.PSIsContainer -or ($od.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                            $od.Name -ne $shadowName) {
-                            throw "Move '$($od.FullName)' out of the release folder before rebuilding."
-                        }
-                    }
-                    continue
-                }
                 if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
                     $file.Name -notmatch $subfolders[$item.Name]) {
                     throw "Move '$($file.FullName)' out of the release folder before rebuilding."
@@ -388,9 +368,6 @@ try {
     Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $payload 'vodka-launcher.exe')
     foreach ($name in $copies.Keys) {
         Copy-Item -LiteralPath (Join-Path $repo $copies[$name]) -Destination (Join-Path $payload $name)
-    }
-    if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
-        New-Item -ItemType Directory -Path (Join-Path $payload 'shader-replace\nvidia-od') | Out-Null
     }
     foreach ($name in $shaderFiles.Keys) {
         Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination (Join-Path $payload "shader-replace/$name")
@@ -445,9 +422,6 @@ try {
                 throw "Unexpected package name: $entryName"
             }
             'Delete "$INSTDIR\' + $entryName.Replace('/', '\') + '"'
-        }
-        if ($shaderFiles.Contains("nvidia-od/$shadowName")) {
-            $deletes += 'RMDir "$INSTDIR\shader-replace\nvidia-od"'
         }
         Set-Content -LiteralPath $uninstallFiles -Value $deletes -Encoding ascii
         Invoke-Build $repo @{} {

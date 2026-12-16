@@ -95,12 +95,6 @@ pub(crate) fn presented() {
     PRESENTS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Frames shown by a present beyond the one it was given: those Streamline's
-/// frame generation adds to it.
-pub(crate) fn presented_more(n: u64) {
-    PRESENTS.fetch_add(n, Ordering::Relaxed);
-}
-
 /// The frame line's figures of its last second, as f32 bits (NaN before
 /// the first): the card's busy share in percent, and the megabytes of title
 /// memory a frame copied.
@@ -693,20 +687,19 @@ mod sampler {
     /// A pool's colour, harmonized with the VODKA launcher theme palette.
     fn colour(pool: Pool) -> [u8; 3] {
         match pool {
-            Pool::Streamed => [0xf9, 0x73, 0x16],          // Ember orange
-            Pool::Textures => [0xfb, 0xbf, 0x24],          // Warm amber
-            Pool::Copies => [0x4a, 0xde, 0x80],            // Ready green
-            Pool::FedHeap => [0x38, 0xbd, 0xf8],           // Crisp sky
-            Pool::Geometry => [0xc0, 0x84, 0xfc],          // Soft violet
-            Pool::RayTracing => [0xf8, 0x71, 0x71],        // Coral red
-            Pool::Bind => [0x2d, 0xd4, 0xbf],              // Teal
-            Pool::FrameGen => [0xf4, 0x72, 0xb6],          // Rose
-            Pool::Sharpen => [0x86, 0xef, 0xac],           // Mint
-            Pool::RayReconstruction => [0x81, 0x8c, 0xf8], // Periwinkle
-            Pool::Upload => [0xa3, 0xe6, 0x35],            // Lime
-            Pool::ReadBack => [0xd6, 0xb2, 0x8a],          // Sand
-            Pool::Diagnostics => [0xa8, 0x9f, 0x96],       // Warm stone
-            Pool::Alias => [0xfd, 0xe0, 0x47],             // Bright gold
+            Pool::Streamed => [0xf9, 0x73, 0x16],    // Ember orange
+            Pool::Textures => [0xfb, 0xbf, 0x24],    // Warm amber
+            Pool::Copies => [0x4a, 0xde, 0x80],      // Ready green
+            Pool::FedHeap => [0x38, 0xbd, 0xf8],     // Crisp sky
+            Pool::Geometry => [0xc0, 0x84, 0xfc],    // Soft violet
+            Pool::RayTracing => [0xf8, 0x71, 0x71],  // Coral red
+            Pool::Bind => [0x2d, 0xd4, 0xbf],        // Teal
+            Pool::FrameGen => [0xf4, 0x72, 0xb6],    // Rose
+            Pool::Sharpen => [0x86, 0xef, 0xac],     // Mint
+            Pool::Upload => [0xa3, 0xe6, 0x35],      // Lime
+            Pool::ReadBack => [0xd6, 0xb2, 0x8a],    // Sand
+            Pool::Diagnostics => [0xa8, 0x9f, 0x96], // Warm stone
+            Pool::Alias => [0xfd, 0xe0, 0x47],       // Bright gold
         }
     }
 
@@ -784,15 +777,10 @@ mod sampler {
             // The title's frames: the last second's rate, large, and its
             // frame time; after the rate, in brackets, what the swap chain
             // was given while frame generation runs.
-            let each = crate::dlssfg::generated_each();
-            let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
+            let each = crate::framegen::generated_each();
             let shown = match (self.presents.front(), self.presents.back()) {
-                (Some(&(t0, c0)), Some(&(t1, c1))) if (each > 0 || xess.is_some()) && t1 > t0 => {
-                    let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
-                    Some(match xess {
-                        Some(shown_each) => rate * f64::from(shown_each),
-                        None => rate,
-                    })
+                (Some(&(t0, c0)), Some(&(t1, c1))) if each > 0 && t1 > t0 => {
+                    Some((c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64())
                 }
                 _ => None,
             };
@@ -826,7 +814,7 @@ mod sampler {
                 band: Band::Head,
                 spans: head,
             }];
-            if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
+            if let Some([rw, rh, ow, oh]) = crate::upscaler::dispatch_sizes() {
                 rows.push(line(
                     "Render",
                     format!("{rw}x{rh} > {ow}x{oh}"),
@@ -933,12 +921,6 @@ mod sampler {
                     ));
                 }
             }
-            // Reflex 2 Frame Warp metrics (only shown in the expanded panel when enabled).
-            if let Some(fw) = crate::framewarp::overlay_stats() {
-                for (label, value, tone) in framewarp_rows(fw) {
-                    rows.push(line(label, value, tone));
-                }
-            }
             // Host pipelines made and loaded so far; and, while any is being
             // made, those being made now and those queued behind them (the
             // queue's count holds both).
@@ -958,40 +940,9 @@ mod sampler {
         }
     }
 
-    /// Formats 1–2 compact Reflex 2 Frame Warp rows guaranteed to fit in [`COLUMNS`] (30).
-    fn framewarp_rows(fw: crate::framewarp::OverlayStats) -> Vec<(&'static str, String, Tone)> {
-        let mut out = Vec::with_capacity(2);
-        if fw.missing_dll {
-            out.push(("frame warp", "no latewarp DLL".into(), Tone::Fixed));
-            return out;
-        }
-        if !fw.trusted {
-            out.push(("frame warp", "calibrating".into(), Tone::Dim));
-            return out;
-        }
-        if fw.backend == 0 && fw.warped_frames == 0 {
-            out.push(("frame warp", "Reflex 2 ready".into(), Tone::Dim));
-            return out;
-        }
-        out.push((
-            "frame warp",
-            "Reflex 2".into(),
-            Tone::Rgb(super::super::ok_rgb()),
-        ));
-        out.push(("input age", format!("{:.1} ms", fw.age_ms), Tone::Value));
-        let gpu_ms = fw.gpu_us as f64 / 1000.0;
-        out.push((
-            "warp gpu",
-            format!("{gpu_ms:.2} ms  {:.1} deg", fw.warp_deg),
-            Tone::Value,
-        ));
-        out
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::framewarp::OverlayStats;
 
         #[test]
         fn vram_rows_distinguish_target_from_dxgi_budget() {
@@ -1040,47 +991,6 @@ mod sampler {
             s.times.clone_from(&s.minute);
             let panel = s.panel();
             assert_eq!(panel.rows[0].spans[0].text, "40");
-        }
-
-        #[test]
-        fn framewarp_overlay_rows_fit_columns() {
-            let cases = [
-                OverlayStats {
-                    backend: 0,
-                    missing_dll: true,
-                    trusted: false,
-                    gpu_us: 0,
-                    age_ms: 0.0,
-                    warp_deg: 0.0,
-                    warped_frames: 0,
-                },
-                OverlayStats {
-                    backend: 0,
-                    missing_dll: false,
-                    trusted: false,
-                    gpu_us: 0,
-                    age_ms: 0.0,
-                    warp_deg: 0.0,
-                    warped_frames: 0,
-                },
-                OverlayStats {
-                    backend: 1,
-                    missing_dll: false,
-                    trusted: true,
-                    gpu_us: 120,
-                    age_ms: 21.6,
-                    warp_deg: 1.4,
-                    warped_frames: 100,
-                },
-            ];
-            for stats in cases {
-                for (label, value, _) in framewarp_rows(stats) {
-                    assert!(
-                        label.len() + 1 + value.len() <= COLUMNS as usize,
-                        "row too wide: '{label}' + '{value}' > {COLUMNS}"
-                    );
-                }
-            }
         }
     }
 }

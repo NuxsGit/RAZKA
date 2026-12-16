@@ -1290,8 +1290,6 @@ fn full_render_scale(read: Read) -> Option<Vec<Patch>> {
 /// offsets of the differing bytes.
 enum Upscaler {
     Fsr,
-    #[allow(dead_code)]
-    Xess,
 }
 
 fn fsr_renderer_patched(read: Read) -> bool {
@@ -1300,24 +1298,16 @@ fn fsr_renderer_patched(read: Read) -> bool {
             .is_some_and(|c| c[0] == 0xb8 && c[5..14] == hex("41898690000000eb0a"))
 }
 
-/// Detect which upscaler (FSR, XeSS placeholder) is present/enabled in the mapped image.
-/// `Game` only targets the game's own built-in upscaling (leaving fork-level DLSS/FSR_4K alone); `Full` targets all VIctory/game upscaling.
+/// Detect whether FSR is present/enabled in the mapped image.
+/// `Game` only targets the game's own built-in upscaling (leaving fork-level FSR_4K alone); `Full` targets all VIctory/game upscaling.
 fn detect_upscalers(mode: DisableUpscaling, read: Read) -> Vec<Upscaler> {
     if mode == DisableUpscaling::Off {
-        return Vec::new();
-    }
-    if mode == DisableUpscaling::Game && std::env::var("VICTORY_DLSS").as_deref() == Ok("1") {
         return Vec::new();
     }
     let mut found = Vec::new();
     let fsr_scale = full_render_scale(read).is_some_and(|p| !p.is_empty());
     if (mode == DisableUpscaling::Full && fsr_renderer_patched(read)) || fsr_scale {
         found.push(Upscaler::Fsr);
-    }
-    // Placeholder for future built-in XeSS detection.
-    let _xess_present = false;
-    if _xess_present {
-        found.push(Upscaler::Xess);
     }
     found
 }
@@ -1386,7 +1376,6 @@ pub fn patch_list(o: &Options, read: Read) -> Result<Vec<Patch>, Vec<usize>> {
                         ));
                     }
                 }
-                Upscaler::Xess => {} // placeholder
             }
         }
     }

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased - AMD/Ryzen runtime tuning and 240 Hz display pacing
+
+- Completed the 240 FPS path end to end: actual Windows display-refresh reporting (capped at
+  240 Hz), atomic startup/F10 frame-clock changes, environment clamping, and a presentation-aware
+  ceiling when FSR Frame Generation 2× is active. Added unit coverage for stale display commits,
+  caps above 240, high-refresh presets, and generated-frame pacing.
+- Ported selected vendor-neutral upstream improvements without restoring proprietary backends:
+  FidelityFX device-loss guards, bounded small-batch mip-drain indexing, less oversubscribed
+  `sendprep` splitting on 16-thread Ryzen CPUs, a descriptor-contention yield, and presenter-thread
+  recovery from accidental DXGI exclusive fullscreen.
+- Removed remaining proprietary-vendor wording from active launcher messages and replaced the
+  former vendor-specific compiler-thread throttle with an opt-in generic D3D12 background-thread
+  throttle (`LARP_THROTTLE_COMPILER=1`).
+
 ## 0.26.3 - Radeon Edition UI, FSR 4/CAS and fixed RAZKA updates
 
 > **Upgrading from v0.26.2:** that release still queried upstream VODKA and cannot discover this

@@ -180,13 +180,11 @@ function renderOptionRows(state: DialogState, install: LegacyInstall): string {
     {
       key: 'configs',
       label: 'Configuration & Keybinds',
-      description: state.amd
-        ? 'Only incompatible NVIDIA options change on Radeon. Keys, mouse sensitivity, FOV and post-processing stay intact.'
-        : 'NVIDIA → AMD adaptation runs only when an AMD Radeon GPU is detected. Keybinds and visual preferences are preserved.',
+      description: 'Retired vendor options are converted to AMD FSR. Keys, mouse sensitivity, FOV and post-processing stay intact.',
       stat: install.configs,
       available: install.configs.files > 0,
-      badge: 'AMD auto-adaptation',
-      badgeActive: state.amd,
+      badge: 'AMD-only cleanup',
+      badgeActive: true,
     },
     {
       key: 'saves',
@@ -283,7 +281,7 @@ export function renderLegacyReport(
       ${report.legacyBackupDir ? `<div><dt>${tx('Archived legacy executables')}</dt><dd><bdi dir="ltr">${esc(report.legacyBackupDir)}</bdi></dd></div>` : ''}
     </dl>
     ${report.adjustments.length ? `<section class="legacy-adjustments">
-      <h3>${tx('NVIDIA → AMD adaptations')}</h3>
+      <h3>${tx('AMD-only settings migration')}</h3>
       <ul>${report.adjustments.map(change => `<li><bdi dir="ltr">${esc(change)}</bdi></li>`).join('')}</ul>
       <p>${tx('Keybinds, mouse sensitivity, FOV and post-processing were left unchanged.')}</p>
       ${report.adjustments.some(change => change.startsWith('rt_mode:')) ? `<p>${tx('Note: hybrid_quarter was written to settings.ini as requested, but current runtime support is still pending.')}</p>` : ''}

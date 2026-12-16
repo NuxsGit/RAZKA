@@ -957,6 +957,10 @@ fn read_version(root: &Path, runtime: Option<&Path>, launcher: Option<&Path>) ->
 /// Adapt only active INI assignments. Comments, sections, FOV, mouse values,
 /// post-processing and all unrelated bytes retain their spelling and spacing.
 pub(crate) fn adapt_amd_settings(input: &str) -> (String, Vec<String>) {
+    adapt_settings(input, true)
+}
+
+fn adapt_settings(input: &str, amd_defaults: bool) -> (String, Vec<String>) {
     let (bom, source) = input
         .strip_prefix('\u{feff}')
         .map_or(("", input), |source| ("\u{feff}", source));
@@ -994,10 +998,33 @@ pub(crate) fn adapt_amd_settings(input: &str) -> (String, Vec<String>) {
         let comment = rest.find([';', '#']).unwrap_or(rest.len());
         let value_len = rest[..comment].trim_end().len();
         let value = rest[..value_len].trim();
-        let replacement = match (key.as_str(), value.to_ascii_lowercase().as_str()) {
-            ("upscaler", "dlss") => Some(("fsr", "upscaler: dlss → fsr")),
-            ("frame_generator", "dlss") => Some(("off", "frame_generator: dlss → off")),
-            ("reflex", "on" | "1" | "true") => Some(("off", "reflex: on → off")),
+        if matches!(key.as_str(), "reflex" | "ray_reconstruction" | "frame_warp") {
+            let note = format!("{key}: removed (retired)");
+            if !adjustments.contains(&note) {
+                adjustments.push(note);
+            }
+            continue;
+        }
+        let lower = value.to_ascii_lowercase();
+        let replacement = match key.as_str() {
+            "upscaler" if matches!(lower.as_str(), "dlss" | "xess") => {
+                Some(("auto", format!("upscaler: {lower} → auto")))
+            }
+            "frame_generator" if matches!(lower.as_str(), "dlss" | "xess" | "xefg") => {
+                Some(("auto", format!("frame_generator: {lower} → auto")))
+            }
+            "frame_generation" => lower
+                .strip_suffix('x')
+                .unwrap_or(&lower)
+                .parse::<u8>()
+                .ok()
+                .and_then(|rate| match rate {
+                    0 if lower != "off" => Some(("off", "frame_generation: 0 → off".to_owned())),
+                    1..=8 if lower != "2x" => {
+                        Some(("2x", format!("frame_generation: {lower} → 2x")))
+                    }
+                    _ => None,
+                }),
             _ => None,
         };
         if let Some((new, note)) = replacement {
@@ -1006,8 +1033,8 @@ pub(crate) fn adapt_amd_settings(input: &str) -> (String, Vec<String>) {
             output.push_str(new);
             output.push_str(&line[start + value_len..]);
             output.push_str(ending);
-            if !adjustments.iter().any(|old| old == note) {
-                adjustments.push(note.to_owned());
+            if !adjustments.contains(&note) {
+                adjustments.push(note);
             }
         } else {
             output.push_str(raw);
@@ -1027,7 +1054,7 @@ pub(crate) fn adapt_amd_settings(input: &str) -> (String, Vec<String>) {
     ];
     let missing: Vec<_> = defaults
         .into_iter()
-        .filter(|(key, _, _)| !seen.contains(*key))
+        .filter(|(key, _, _)| amd_defaults && !seen.contains(*key))
         .collect();
     if !missing.is_empty() {
         if !output.is_empty() && !output.ends_with('\n') {
@@ -1458,14 +1485,6 @@ impl Plan {
                 let text = name.to_string_lossy();
                 if meta.is_file() && crate::pcsetup::release_shader_name(&text) {
                     selected.push((entry.path(), PathBuf::from(name)));
-                } else if meta.is_dir() && text.eq_ignore_ascii_case("nvidia-od") {
-                    let nested = entry.path().join("191ecaed66eea3b1.compute.dxil");
-                    if plain_file(&nested) {
-                        selected.push((
-                            nested,
-                            PathBuf::from("nvidia-od/191ecaed66eea3b1.compute.dxil"),
-                        ));
-                    }
                 } else {
                     skipped += 1;
                 }
@@ -1611,42 +1630,11 @@ impl Drop for Plan {
 fn companion_manifest(folder: &str) -> &'static [&'static str] {
     match folder {
         "d3d12" => &["D3D12Core.dll", "LICENSE.txt", "LICENSE-CODE.txt"],
-        "dlss" => &["nvngx_dlss.dll", "nvngx_dlssd.dll", "LICENSE.txt"],
-        "dlss-int8" => &[
-            "dlssg_sm86.dll",
-            "dlssg_sm86/backend/sm86_backend.dll",
-            "dlssg_sm86/kernels/fg_kernels.dll",
-            "dlssg_sm86/runtime/nvngx_dlssg.dll",
-            "dlssg_sm86/sr/nvngx_dlss.dll",
-            "dlssg_sm86/sr/sr_kernels.dll",
-            "dlssg_sm86/rr/nvngx_dlssd.dll",
-            "dlssg_sm86/rr/rr_kernels.dll",
-            "THIRD_PARTY_NOTICES.txt",
-        ],
-        "streamline" => &[
-            "sl.interposer.dll",
-            "sl.common.dll",
-            "sl.dlss_g.dll",
-            "sl.reflex.dll",
-            "sl.pcl.dll",
-            "nvngx_dlssg.dll",
-            "license.txt",
-            "3rd-party-licenses.md",
-            "nvngx_dlss.license.txt",
-            "reflex.license.txt",
-        ],
-        "mfg" => &["MFGUnlocker.dll"],
         "fsr" => &[
             "amd_fidelityfx_loader_dx12.dll",
             "amd_fidelityfx_upscaler_dx12.dll",
             "amd_fidelityfx_framegeneration_dx12.dll",
             "LICENSE.md",
-        ],
-        "xess" => &[
-            "libxess.dll",
-            "libxess_fg.dll",
-            "libxell.dll",
-            "LICENSE.txt",
         ],
         "linux" => &["setup.sh", "run.sh", "common.sh", "README.md"],
         "scripts" => &["get-runtimes.ps1"],
@@ -1701,11 +1689,9 @@ fn decode_ini(bytes: &[u8]) -> Result<String> {
 fn adapt_settings_bytes(bytes: &[u8], amd: bool) -> Result<(Vec<u8>, Vec<String>)> {
     let utf16 = bytes.starts_with(&[0xff, 0xfe]);
     let original = decode_ini(bytes)?;
-    let (adapted, changes) = if amd {
-        adapt_amd_settings(&original)
-    } else {
-        (original, Vec::new())
-    };
+    // Retired provider settings are invalid on the AMD-only runtime regardless
+    // of the currently detected adapter; only Radeon defaults depend on `amd`.
+    let (adapted, changes) = adapt_settings(&original, amd);
     if !utf16 {
         return Ok((adapted.into_bytes(), changes));
     }
@@ -1815,7 +1801,7 @@ fn migrate_at(
     {
         match fs::read(file)
             .map_err(anyhow::Error::from)
-            .and_then(|bytes| ctx.config.for_legacy_import(&bytes, &imported_paths, ctx.amd, &mut adjustments))
+            .and_then(|bytes| ctx.config.for_legacy_import(&bytes, &imported_paths, &mut adjustments))
         {
             Ok(config) => next_config = config,
             Err(error) => warnings.push(format!(
@@ -2081,11 +2067,6 @@ fn migrate_at(
             "shader-replace",
             "d3d12",
             "fsr",
-            "xess",
-            "dlss",
-            "dlss-int8",
-            "streamline",
-            "mfg",
             "linux",
             "scripts",
             "licenses",
@@ -2140,6 +2121,40 @@ fn migrate_at(
                 backups.copy(&dest, &format!("replacement/{name}"))?;
                 let stats = plan.stage_file(&source, &dest)?;
                 deployed_files = deployed_files.saturating_add(stats.files);
+            }
+        }
+
+        for name in ["dlss", "dlss-int8", "streamline", "mfg", "xess"] {
+            let retired = root.join(name);
+            if plain_dir(&retired) {
+                plan.move_to_archive(
+                    &retired,
+                    archive_path(root, &stamp, &format!("retired-{name}")),
+                )?;
+            }
+        }
+        for name in [
+            "MFGUnlocker.dll",
+            "MFGUnlocker.ini",
+            "dlssg_sm86.dll",
+            "nvngx_dlss.dll",
+            "nvngx_dlssd.dll",
+            "nvngx_dlssg.dll",
+            "libxess.dll",
+            "libxess_fg.dll",
+            "libxell.dll",
+            "sl.interposer.dll",
+            "sl.common.dll",
+            "sl.dlss_g.dll",
+            "sl.reflex.dll",
+            "sl.pcl.dll",
+        ] {
+            let retired = root.join(name);
+            if plain_file(&retired) {
+                plan.move_to_archive(
+                    &retired,
+                    archive_path(root, &stamp, &format!("retired-{name}")),
+                )?;
             }
         }
 
@@ -2326,7 +2341,10 @@ mod tests {
                 "\u{feff}[picture]\r\n",
                 "upscaler = dlss ; keep this comment\r\n",
                 "frame_generator = dlss\r\n",
+                "frame_generation = 8x\r\n",
                 "reflex = on\r\n",
+                "ray_reconstruction = on\r\n",
+                "frame_warp = on\r\n",
                 "first_person_fov = 97\r\n",
                 "motion_blur = off\r\n",
                 "; upscaler = dlss\r\n"
@@ -2358,22 +2376,27 @@ mod tests {
         let input = concat!(
             "\u{feff}[picture]\r\n",
             "upscaler = dlss   ; comment\r\n",
-            "frame_generator=DLSS\r\n",
+            "frame_generator=XeFG\r\n",
+            "frame_generation = 8x\r\n",
             "reflex = 1\r\n",
+            "ray_reconstruction = on\r\n",
+            "frame_warp = on\r\n",
             "first_person_fov = 103\r\n",
             "vignette = off\r\n",
             "# reflex = on\r\n",
             "rebar_zero_copy = off\r\n"
         );
         let (out, changes) = adapt_amd_settings(input);
-        assert!(out.starts_with("\u{feff}[picture]\r\nupscaler = fsr   ; comment\r\n"));
-        assert!(out.contains("frame_generator=off\r\n"));
-        assert!(out.contains("reflex = off\r\n"));
+        assert!(out.starts_with("\u{feff}[picture]\r\nupscaler = auto   ; comment\r\n"));
+        assert!(out.contains("frame_generator=auto\r\nframe_generation = 2x\r\n"));
+        assert!(!out.contains("reflex = 1"));
+        assert!(!out.contains("ray_reconstruction = on"));
+        assert!(!out.contains("frame_warp = on"));
         assert!(out.contains("first_person_fov = 103\r\nvignette = off\r\n# reflex = on\r\n"));
         assert!(out.contains("rebar_zero_copy = off\r\n"));
         assert!(out.contains("[razka]\r\nrt_mode = hybrid_quarter\r\n"));
         assert!(!out.contains("rebar_zero_copy = auto"));
-        assert_eq!(changes.len(), 4);
+        assert_eq!(changes.len(), 7);
         let (again, _) = adapt_amd_settings(&out);
         assert_eq!(again, out);
     }
@@ -2450,9 +2473,12 @@ mod tests {
         );
         let settings =
             fs::read_to_string(ctx.config.paths.data_dir.join(TITLE).join("settings.ini")).unwrap();
-        assert!(settings.contains("upscaler = fsr ; keep this comment"));
-        assert!(settings.contains("frame_generator = off"));
-        assert!(settings.contains("reflex = off"));
+        assert!(settings.contains("upscaler = auto ; keep this comment"));
+        assert!(settings.contains("frame_generator = auto"));
+        assert!(settings.contains("frame_generation = 2x"));
+        assert!(!settings.contains("reflex ="));
+        assert!(!settings.contains("ray_reconstruction ="));
+        assert!(!settings.contains("frame_warp ="));
         assert!(settings.contains("first_person_fov = 97"));
         assert!(settings.contains("motion_blur = off"));
         assert!(settings.contains("rebar_zero_copy = auto"));
@@ -2481,7 +2507,7 @@ mod tests {
             b"mod"
         );
         assert!(!ctx.scan.base.join("mods/vodka.exe").exists());
-        assert!(report.adjustments.iter().any(|s| s.contains("dlss → fsr")));
+        assert!(report.adjustments.iter().any(|s| s.contains("dlss → auto")));
     }
 
     #[test]
@@ -2526,6 +2552,8 @@ mod tests {
             &ctx.scan.base.join("shader-replace/notes.txt"),
             b"not a release shader",
         );
+        write(&source.join("dlss/nvngx_dlss.dll"), b"retired runtime");
+        write(&source.join("MFGUnlocker.dll"), b"retired unlocker");
         let report = migrate(
             &ctx,
             &MigrationOptions {
@@ -2579,10 +2607,14 @@ mod tests {
         );
         assert!(!source.join("shader-replace/.shader-pack-version").exists());
         assert!(!source.join("shader-replace/notes.txt").exists());
+        assert!(!source.join("dlss").exists());
+        assert!(!source.join("MFGUnlocker.dll").exists());
+        assert_eq!(fs::read(archive.join("retired-dlss/nvngx_dlss.dll")).unwrap(), b"retired runtime");
+        assert_eq!(fs::read(archive.join("retired-MFGUnlocker.dll")).unwrap(), b"retired unlocker");
     }
 
     #[test]
-    fn utf16_settings_keep_their_encoding_and_nvidia_keeps_dlss() {
+    fn utf16_settings_keep_encoding_and_vendor_cleanup_does_not_need_radeon_defaults() {
         let text = "\u{feff}[picture]\r\nupscaler = dlss ; note\r\nfirst_person_fov = 91\r\n";
         let mut utf16 = Vec::new();
         for unit in text.encode_utf16() {
@@ -2591,7 +2623,7 @@ mod tests {
         let (adapted, _) = adapt_settings_bytes(&utf16, true).unwrap();
         assert!(adapted.starts_with(&[0xff, 0xfe]));
         let decoded = decode_ini(&adapted).unwrap();
-        assert!(decoded.contains("upscaler = fsr ; note\r\nfirst_person_fov = 91\r\n"));
+        assert!(decoded.contains("upscaler = auto ; note\r\nfirst_person_fov = 91\r\n"));
 
         let temp = Temp::new();
         let source = temp.0.join("VODKA");
@@ -2608,10 +2640,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(report.adjustments.is_empty());
+        assert!(!report.adjustments.is_empty());
         let settings = fs::read_to_string(settings::path(&ctx.config.paths.data_dir)).unwrap();
-        assert!(settings.contains("upscaler = dlss"));
-        assert!(settings.contains("reflex = on"));
+        assert!(settings.contains("upscaler = auto"));
+        assert!(!settings.contains("reflex ="));
         assert!(!settings.contains("rebar_zero_copy"));
     }
 

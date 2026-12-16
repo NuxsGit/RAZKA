@@ -13,15 +13,14 @@
 //! executable (translator, root signatures, the host's description of the
 //! state), the translation's settings ([`translation_settings`]), the
 //! screen effects left out (`crate::shader_cache::postfx_asked`), the
-//! shader replacements, the static samplers' places (`super::samplers`), the
+//! shader replacements, the
 //! host's D3D12 runtime and the environment's switches. The file holds a hash
 //! of all of them ([`Parts`]); a file of another identity is not read, and the
-//! next save writes it anew. A name with this run's own sampler places is never
-//! kept ([`note`]). A pipeline passed over by the manifest still has its blob
+//! next save writes it anew. A pipeline passed over by the manifest still has its blob
 //! checked on disk (`super::blobs::on_disk`), so a missing or deleted blob is
 //! made as before.
 //!
-//! The file, `warm-manifest-v1.bin` beside the blobs: [`MAGIC`], the
+//! The file, `warm-manifest-v2.bin` beside the blobs: [`MAGIC`], the
 //! identity (32 bytes), then records of 32 bytes: the title pipeline's key
 //! and its blob's name, 16 bytes each (both are 32 hex digits). A torn last
 //! record is ignored; of two records of one key the later wins. It is written
@@ -43,11 +42,11 @@ use std::sync::{Mutex, OnceLock};
 
 use larp_shader::emit::Strips;
 
-const FILE: &str = "warm-manifest-v1.bin";
+const FILE: &str = "warm-manifest-v2.bin";
 const MAGIC: &[u8; 8] = b"VICMAN01";
 /// The first of the identity's parts: a change of the format or of what a
 /// name follows from changes it.
-const VERSION: &[u8] = b"warm-manifest-v1";
+const VERSION: &[u8] = b"warm-manifest-v2";
 const IDENTITY: usize = 32;
 const HEADER: usize = MAGIC.len() + IDENTITY;
 const RECORD: usize = 32;
@@ -80,11 +79,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_PIPELINE_BANNER",
     "LARP_IN_WORLD_PIPELINE_WORKERS",
     "LARP_HITCH_MS",
-    "LARP_RR_PREWARM_SR",
-    "LARP_RR_FRESH_FRAMES",
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
-    "LARP_DRIVER_CACHE_TRIM",
     "LARP_KEEP_MIN_FREE_MB",
     "LARP_TILES_AFTER_COPIES",
     "LARP_COMPILER_GUARD",
@@ -113,10 +109,18 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_VSYNC",
     "LARP_NO_TEARING",
     "LARP_PERF_OVERLAY",
+    "LARP_THROTTLE_COMPILER",
+    "LARP_COMPILER_PRIO",
+    "LARP_FSR_PATH",
+    "LARP_FSR_VERSION",
+    "LARP_UPSCALER",
+    "LARP_UPSCALER_SCALE",
+    "LARP_SHARPENING",
+    "LARP_SHARPENER",
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_GENERATOR",
     "LARP_PANEL_SCALE",
     "LARP_OVERLAY_THEME",
-    "LARP_DLSS_PRESET",
-    "LARP_XESS_FG",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
     "LARP_MOUSE_RAW_THREAD",
@@ -146,13 +150,11 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_SHED_DXIL",
     "LARP_COMPACT_TEXTURES",
     "LARP_GPU_DETILE",
-    "LARP_DLSS_KEEP_SR",
     "LARP_MMCSS_RELAY",
     "LARP_ALIAS_TILED",
-    "LARP_LATEWARP_PATH",
 ];
 /// Nor do those with these prefixes.
-const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
+const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
 
 /// `LARP_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,24 +322,16 @@ pub(crate) fn expected(key: &str) -> Option<String> {
 
 /// The title pipeline with `key` was made, loaded or passed over under the
 /// blob's name `name` (`blobs::take_last_name`). A key or name that is not
-/// 32 lower-case hex digits is not kept. A name that holds this run's own
-/// static sampler places (`run_own`, `super::samplers::take_run_own`) is not
-/// kept either, and drops the key's entry: a later run never reads that blob,
-/// and would pass the pipeline over for an older one of another name.
-pub(crate) fn note(key: &str, name: Option<String>, run_own: bool) {
+/// 32 lower-case hex digits is not kept.
+pub(crate) fn note(key: &str, name: Option<String>) {
     let Some(loaded) = MANIFEST.get() else { return };
     let mut state = state(loaded);
-    if described_into(&mut state.entries, key, name.as_deref(), run_own) {
+    if name
+        .as_deref()
+        .is_some_and(|name| note_into(&mut state.entries, key, name))
+    {
         state.dirty = true;
     }
-}
-
-/// [`note`] in `entries`; whether that changed them.
-fn described_into(entries: &mut Entries, key: &str, name: Option<&str>, run_own: bool) -> bool {
-    if run_own {
-        return hex16(key).is_some_and(|key| entries.remove(&key).is_some());
-    }
-    name.is_some_and(|name| note_into(entries, key, name))
 }
 
 /// Puts `key`'s `name` in `entries`; whether that changed them.
@@ -448,7 +442,7 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_file_name(format!("warm-manifest-v1.{}.tmp", std::process::id()));
+    let tmp = path.with_file_name(format!("warm-manifest-v2.{}.tmp", std::process::id()));
     let written = File::create(&tmp)
         .and_then(|mut file| {
             file.write_all(bytes)?;
@@ -505,9 +499,6 @@ struct Parts {
     diagnostics: bool,
     /// The shader replacements (`crate::shader_replace::identity`).
     replacements: [u8; 32],
-    /// What the static samplers' places in a name are this run
-    /// (`super::samplers::identity`): the list's, none, or this run's own.
-    samplers: &'static [u8],
     /// The loaded D3D12 runtime's modules: path and bytes.
     modules: [Vec<u8>; 2],
     /// The `LARP_` and `VKD3D_` variables that may change a description.
@@ -537,7 +528,6 @@ impl Parts {
         );
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
-        part(self.samplers);
         for module in &self.modules {
             part(module);
         }
@@ -571,8 +561,6 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         postfx: crate::shader_cache::postfx_asked(),
         diagnostics: cfg!(feature = "diagnostics"),
         replacements: crate::shader_replace::identity(),
-        // After the host is made: its device primes the samplers.
-        samplers: super::samplers::identity(),
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
         env: blob_env(std::env::vars_os()),
     };
@@ -581,10 +569,6 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 
 /// The settings a translation runs with, matching `crate::shader_cache::build`.
 fn translation_settings() -> [u8; 32] {
-    translation_settings_for(larp_shader::emit::host_float_bits())
-}
-
-fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     hash.update(&larp_shader::emit::loop_limit().to_le_bytes());
     crate::descriptor::host::probe_view_limit();
@@ -592,9 +576,7 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     hash.update(&larp_shader::emit::view_title_limit().to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_uses_wave32())]);
     hash.update(&larp_shader::emit::host_max_wave().to_le_bytes());
-    hash.update(&float_bits.to_le_bytes());
     crate::shader_cache::hash_amd_settings(&mut hash);
-    hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
     hash.update(&larp_shader::emit::rdna4::cache_key().to_le_bytes());
     hash.update(&(larp_shader::SWITCHES.len() as u64).to_le_bytes());
@@ -709,7 +691,6 @@ mod tests {
             postfx: Strips::default(),
             diagnostics: false,
             replacements: [3; 32],
-            samplers: b"title places",
             modules: [
                 b"d3d12.dll: C:/w/d3d12.dll".to_vec(),
                 b"D3D12Core.dll: not loaded".to_vec(),
@@ -719,19 +700,9 @@ mod tests {
     }
 
     #[test]
-    fn a_host_float_mode_changes_the_translation_identity() {
-        assert_ne!(translation_settings_for(0), translation_settings_for(1));
-        assert_ne!(translation_settings_for(1), translation_settings_for(0b111));
-        assert_eq!(
-            translation_settings_for(0b101),
-            translation_settings_for(0b101)
-        );
-    }
-
-    #[test]
     fn every_part_changes_the_identity() {
         type Flip = fn(&mut Parts);
-        let flips: [(&str, Flip); 16] = [
+        let flips: [(&str, Flip); 14] = [
             ("dir", |p| p.dir.push(b'2')),
             ("exe", |p| p.exe[31] ^= 1),
             ("translation settings", |p| p.translation[0] ^= 1),
@@ -741,8 +712,6 @@ mod tests {
             ("heat haze left out", |p| p.postfx.heat_haze = true),
             ("diagnostics", |p| p.diagnostics = true),
             ("replacements", |p| p.replacements[5] ^= 1),
-            ("samplers refused", |p| p.samplers = b"this run's places"),
-            ("samplers unordered", |p| p.samplers = b"unordered"),
             ("d3d12", |p| p.modules[0].push(b'!')),
             ("d3d12core", |p| {
                 p.modules[1] = b"D3D12Core.dll: C:/w/D3D12Core.dll".to_vec()
@@ -838,10 +807,18 @@ mod tests {
         for key in [
             "LARP_NO_TEARING",
             "LARP_PERF_OVERLAY",
+            "LARP_THROTTLE_COMPILER",
+            "LARP_COMPILER_PRIO",
+            "LARP_FSR_PATH",
+            "LARP_FSR_VERSION",
+            "LARP_UPSCALER",
+            "LARP_UPSCALER_SCALE",
+            "LARP_SHARPENING",
+            "LARP_SHARPENER",
+            "LARP_FRAME_GENERATION",
+            "LARP_FRAME_GENERATOR",
             "LARP_PANEL_SCALE",
             "LARP_OVERLAY_THEME",
-            "LARP_DLSS_PRESET",
-            "LARP_XESS_FG",
             "Larp_Input_Script",
             "LARP_PROMPTS",
             "LARP_MNK_BINDINGS",
@@ -864,12 +841,10 @@ mod tests {
             "LARP_THIN_EARLY_PRIORITY",
             "LARP_THIN_LARGEST_FIRST",
             "LARP_THIN_TRACE_MS",
-            "LARP_DRIVER_CACHE_TRIM",
             "LARP_KEEP_MIN_FREE_MB",
             "LARP_INFLATE_CACHE_MB",
             "LARP_INFLATE_STATS",
             "LARP_ARENA_KEEP",
-            "LARP_RR_FRESH_FRAMES",
             "LARP_PSO_BIND_TRACE_US",
             "LARP_PSO_PREBIND",
         ] {
@@ -881,8 +856,7 @@ mod tests {
             "LARP_DS_UNKNOWN",
             "LARP_MIP_BIAS",
             "LARP_SHADER_REPLACE",
-            "LARP_DLSS_INT8",
-            "LARP_MFG_UNLOCKER",
+            "LARP_FRAME_WARP",
             "LARP_RT",
             "LARP_AMD_GLASS_PREPASS",
             "VKD3D_CONFIG",
@@ -994,16 +968,16 @@ mod tests {
     }
 
     #[test]
-    fn a_name_of_this_runs_own_is_never_kept_and_drops_the_entry() {
+    fn an_absent_blob_name_does_not_replace_a_valid_entry() {
         let key = "0123456789abcdef0123456789abcdef";
         let name = "fedcba9876543210fedcba9876543210";
-        let later = "00112233445566778899aabbccddeeff";
         let mut entries = Entries::new();
-        assert!(!described_into(&mut entries, key, Some(name), true));
-        assert!(described_into(&mut entries, key, Some(name), false));
-        assert!(!described_into(&mut entries, key, None, false));
-        assert!(described_into(&mut entries, key, Some(later), true));
-        assert!(entries.is_empty());
+        assert!(note_into(&mut entries, key, name));
+        assert!(!note_into(&mut entries, key, "not hex"));
+        assert_eq!(
+            entries.get(&hex16(key).unwrap()),
+            Some(&hex16(name).unwrap())
+        );
     }
 
     #[test]

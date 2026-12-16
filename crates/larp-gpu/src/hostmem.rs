@@ -31,7 +31,7 @@
 //! So the pools on the card and the free space of the layer's heaps there
 //! are the card's memory the layer took. The system's count of the card's
 //! memory in use (`Host::video_memory_groups`) less that is memory nothing
-//! here names: the runtime's and the driver's own, DLSS's, the swap chain,
+//! here names: the runtime's and the driver's own, FidelityFX's, the swap chain,
 //! pipelines, descriptor and query heaps (not counted: small, and their
 //! memory is the host's to lay out).
 //!
@@ -81,12 +81,10 @@ pub(crate) enum Pool {
     /// (`crate::descriptor::host`), the walks' directory and tables
     /// (`crate::memory`), buffers a list's copy goes through.
     Bind,
-    /// Frame generation's own textures (`crate::dlssfg`).
+    /// Frame generation's own textures (`crate::framegen`).
     FrameGen,
     /// The sharpening pass's copy of the upscaled picture (`crate::sharpen`).
     Sharpen,
-    /// Ray Reconstruction's guide textures (`crate::rr`).
-    RayReconstruction,
     /// Upload and staging memory the CPU fills for the card to read.
     Upload,
     /// Memory the card writes for the CPU to read: read-back buffers,
@@ -102,7 +100,7 @@ pub(crate) enum Pool {
 }
 
 /// Every pool, in [`Pool`]'s order.
-pub(crate) const POOLS: [Pool; 14] = [
+pub(crate) const POOLS: [Pool; 13] = [
     Pool::Streamed,
     Pool::Textures,
     Pool::Copies,
@@ -112,7 +110,6 @@ pub(crate) const POOLS: [Pool; 14] = [
     Pool::Bind,
     Pool::FrameGen,
     Pool::Sharpen,
-    Pool::RayReconstruction,
     Pool::Upload,
     Pool::ReadBack,
     Pool::Diagnostics,
@@ -133,7 +130,6 @@ impl Pool {
             Pool::Bind => "bind scratch, tables",
             Pool::FrameGen => "frame generation",
             Pool::Sharpen => "sharpening",
-            Pool::RayReconstruction => "ray reconstruction",
             Pool::Upload => "upload, staging",
             Pool::ReadBack => "read-backs",
             Pool::Diagnostics => "diagnostics",
@@ -471,7 +467,7 @@ fn line(groups: Option<[[u64; 4]; 2]>, passed: bool, as_info: bool) {
         |[own, shared]| {
             format!(
                 "the system's count: the card's own memory in use {} of a budget of {}, the PC's shared with the card in \
-                 use {} of {}; on the card and in no pool (the runtime's and the driver's, DLSS's, the swap chain, \
+                 use {} of {}; on the card and in no pool (the runtime's and the driver's, FidelityFX's, the swap chain, \
                  pipelines, descriptor heaps): {}",
                 mb(own[1]),
                 mb(own[0]),

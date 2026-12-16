@@ -284,12 +284,11 @@ pub fn run(
     larp_hle::native_actions::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
-    crate::hooks::reflex(&hash, image.base());
+    crate::hooks::frame_begin(&hash, image.base());
     crate::hooks::global_tables(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());
-    let rr_at_start = dlss(&hash, &image)?;
-    apply_denoiser_patches(&hash, image.base(), rr_at_start);
+    upscaler_hooks(&hash, &image)?;
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
@@ -387,24 +386,20 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
     Ok(())
 }
 
-/// Unless `LARP_UPSCALER=off`: the title's FidelityFX upscaler is answered
-/// by DLSS or FSR (`larp_gpu::dlss`, `larp_gpu::fsr`): the four
-/// FidelityFX imports go to the layer and the title's upscaler pick is
-/// detoured to the FidelityFX path. Everything is checked first (the build's
-/// hooks, the imports, NGX and AMD's runtime on the host device); each of
-/// the two missing is said, and with neither the title is left as it is.
-fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
-    use larp_hle::dlss;
+/// Unless `LARP_UPSCALER=off`, route the title's four FidelityFX imports and
+/// its upscaler mode pick to host AMD FSR. Missing hooks or runtime leave TAAU.
+fn upscaler_hooks(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
+    use larp_hle::upscaler;
     let mode = larp_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode);
-    if !dlss::wanted() {
+    if !upscaler::wanted() {
         if let Some(mode) = mode {
             crate::hooks::upscaler_fallback(image.base(), &mode);
         }
         return Ok(false);
     }
     let not_used = |why: &str| {
-        println!("dlss           not used: {why}");
-        dlss::not_used(why);
+        println!("upscaler       not used: {why}");
+        upscaler::not_used(why);
     };
     const DLL: &str = "amd_fidelityfx_loader_xbox";
     let Some(mode) = mode else {
@@ -414,14 +409,14 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
     let imports = [
         (
             "ffxCreateContext",
-            dlss::create_context as *const () as usize,
+            upscaler::create_context as *const () as usize,
         ),
         (
             "ffxDestroyContext",
-            dlss::destroy_context as *const () as usize,
+            upscaler::destroy_context as *const () as usize,
         ),
-        ("ffxDispatch", dlss::dispatch as *const () as usize),
-        ("ffxQuery", dlss::query as *const () as usize),
+        ("ffxDispatch", upscaler::dispatch as *const () as usize),
+        ("ffxQuery", upscaler::query as *const () as usize),
     ];
     if let Some((missing, _)) = imports
         .iter()
@@ -430,90 +425,28 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
         not_used(&format!("no import {missing}"));
         return Ok(false);
     }
-    // Each upscaler readied by itself: one missing leaves the other.
-    let mut ready = false;
-    for (upscaler, name, prepared) in [
-        (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", larp_hle::fsr::prepare()),
-        (dlss::XESS, "XeSS", larp_hle::xess::prepare()),
-    ] {
-        match prepared {
-            Ok(line) => {
-                println!("dlss           {name}: {line}");
-                ready = true;
-            }
-            Err(why) => {
-                println!("dlss           {name} not there: {why}");
-                dlss::missing(upscaler, &why);
-            }
+    match larp_hle::fsr::prepare() {
+        Ok(line) => println!("upscaler       FSR: {line}"),
+        Err(why) => {
+            println!("upscaler       FSR not there: {why}");
+            upscaler::missing(upscaler::FSR, &why);
+            crate::hooks::upscaler_fallback(image.base(), &mode);
+            not_used("AMD FidelityFX is not ready");
+            return Ok(false);
         }
     }
-    if !ready {
-        crate::hooks::upscaler_fallback(image.base(), &mode);
-        not_used("none of DLSS, FSR and XeSS is there");
-        return Ok(false);
-    }
-    // The imports first: only the FidelityFX path calls them, and it is not
-    // taken until the pick is detoured. The console's FidelityFX code is
-    // never called.
     for (symbol, entry) in imports {
         image.hook_import(DLL, symbol, entry)?;
         tracing::debug!("hook: {symbol} (LARP_UPSCALER)");
     }
     let hooked = crate::hooks::upscaler_mode(image.base(), &mode);
     if hooked {
-        // Frame generation goes by the upscaler dispatch's inputs.
         crate::hooks::camera_source(hash, image.base());
-        // Each generator's answer: DLSS's where Streamline is set up,
-        // AMD's where its runtime loads (`larp_hle::ffx::prepare`).
-        for line in larp_hle::dlssfg::prepare() {
-            println!("dlss           {line}");
+        for line in larp_hle::framegen::prepare() {
+            println!("upscaler       {line}");
         }
     }
-    Ok(hooked && dlss::rr_at_start() && larp_hle::rr::asked())
-}
-
-fn apply_denoiser_patches(hash: &str, base: usize, _rr_active: bool) {
-    let Some(build) = larp_game::identify(hash) else {
-        return;
-    };
-    let setting = std::env::var("LARP_TITLE_DENOISERS").unwrap_or_default();
-    let setting = setting.trim();
-    // Keep the title's reflection & shadow denoisers intact by default even
-    // when Ray Reconstruction is active: disabling the reflection spatial
-    // filters causes car-window red/salmon reflection artifacts and up to
-    // 16-34% reflective-scene GPU regressions (PR #930 A/B). Explicit opt-in
-    // remains available via `LARP_TITLE_DENOISERS=0` or `=reflections`.
-    let (why, lists): (&str, &[&[larp_game::CodePatch]]) = if setting == "0" {
-        (
-            "LARP_TITLE_DENOISERS=0",
-            &[build.denoiser_filters, build.denoiser_histories],
-        )
-    } else if setting.eq_ignore_ascii_case("reflections") {
-        (
-            "LARP_TITLE_DENOISERS=reflections",
-            &[build.denoiser_filters],
-        )
-    } else {
-        ("", &[])
-    };
-    let mut patched = 0usize;
-    for list in lists {
-        for p in *list {
-            // SAFETY: checked `expect` bytes inside the mapped title image before title threads start.
-            match unsafe { larp_loader::patch(base + p.rva, p.expect, p.write) } {
-                Ok(()) => patched += 1,
-                Err(e) => tracing::warn!(
-                    patch = p.name,
-                    rva = format_args!("{:#x}", p.rva),
-                    "{why}: denoiser patch skipped: {e}"
-                ),
-            }
-        }
-    }
-    if patched > 0 {
-        println!("dlss           {why}: patched {patched} title denoiser site(s)");
-    }
+    Ok(hooked)
 }
 
 /// The debugging aids (README): scheduled stack dumps.

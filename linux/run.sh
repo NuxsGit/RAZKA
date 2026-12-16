@@ -55,7 +55,7 @@ LARP_SHADER_REPLACE=$(wine_path "$shaders")
 # Explicit optional runtime folders and key bindings use Windows paths
 # inside the CLI. Keep already translated Windows overrides intact.
 extra_paths=()
-for key in LARP_FSR_PATH LARP_DLSS_PATH LARP_STREAMLINE_DIR LARP_XESS_PATH LARP_SDL_PATH LARP_MODS_DIR LARP_MNK_BINDINGS; do
+for key in LARP_FSR_PATH LARP_SDL_PATH LARP_MODS_DIR LARP_MNK_BINDINGS; do
     value=${!key:-}
     [[ $value == /* ]] || continue
     path=$(linux_path "$value")

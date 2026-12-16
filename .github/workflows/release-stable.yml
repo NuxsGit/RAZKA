@@ -349,7 +349,7 @@ jobs:
             "RAZKA is free software under **GPL-3.0-or-later**, derived from [skuza-oss/vodka](https://github.com/skuza-oss/vodka) and upstream ``larp``; ``LICENSE`` ships in every package. Per **GPLv3 section 6**, the exact corresponding source for these binaries (tag ``$tag``, commit ``$($env:SHA)``):"
             "- $sourceTag"
             "- $sourceSha (immutable commit archive)"
-            'Proprietary GPU runtimes (AMD FidelityFX, D3D12 Agility, NVIDIA DLSS…) are **not** bundled; `scripts/get-runtimes.ps1` and the launcher fetch them from their publishers.'
+            'Proprietary GPU runtimes (AMD FidelityFX, D3D12 Agility, SDL3…) are **not** bundled; `scripts/get-runtimes.ps1` and the launcher fetch them from their publishers.'
           )
           $body = $lines -join "`n"
           [IO.File]::WriteAllText((Join-Path (Resolve-Path 'dist') 'release-body.md'), $body, [Text.UTF8Encoding]::new($false))

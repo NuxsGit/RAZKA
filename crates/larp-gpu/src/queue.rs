@@ -247,7 +247,7 @@ fn submit_cut(this: This, lists: &[This]) {
     if crate::submitahead::on() {
         let began = std::time::Instant::now();
         let ahead = Ahead::take(this, lists);
-        crate::dlssfg::submitted(lists);
+        crate::framegen::submitted(lists);
         crate::submitahead::push_lists(ahead, began);
         return;
     }
@@ -312,7 +312,7 @@ fn submit_cut(this: This, lists: &[This]) {
     // An upscaler dispatch among them is the one the next present's frame
     // generation goes by, whether its list runs now or is held at a wait:
     // the present runs what the queues still hold before it shows anything.
-    crate::dlssfg::submitted(lists);
+    crate::framegen::submitted(lists);
     if first < lists.len() {
         let parts = crate::list::detach_parts(&lists[first..]);
         static SEEN: AtomicU64 = AtomicU64::new(0);
@@ -1283,9 +1283,7 @@ extern "system" fn present(
                         .flatten()
                 })
                 .collect();
-            let reflex = crate::reflex::present_begin();
             let shown = host.present(&texture, &over, frame);
-            crate::reflex::present_end(reflex);
             #[cfg(feature = "diagnostics")]
             blinks(frame, resource, shown);
             #[cfg(not(feature = "diagnostics"))]

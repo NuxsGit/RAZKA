@@ -57,7 +57,7 @@ function dashboardModel(values) {
   }
 }
 
-function radeonModel(xessVerified) {
+function radeonModel() {
   return {
     config,
     values: { upscaler: 'fsr', upscaler_mode: 'balanced' },
@@ -65,7 +65,6 @@ function radeonModel(xessVerified) {
     videoMemory: null,
     profile: radeonProfile(rx9060xt),
     nativeAvailable: true,
-    xessVerified,
     telemetryPanel: '',
   }
 }
@@ -75,22 +74,19 @@ test('the update rail reports the packaged version instead of a stale hardcoded 
   assert.match(html, new RegExp(`rail-update-ver mono">v${appVersion.replaceAll('.', '\\.')}<`))
 })
 
-test('XeSS fallback requires a verified runtime instead of offering a DLL that cannot load', () => {
-  const missing = renderRadeonCenter(radeonModel(false))
-  assert.match(missing, /data-action="use-xess-fallback" disabled/)
-  assert.match(missing, /Intel XeSS is not verified on this installation/)
-  assert.match(missing, /libxess\.dll/)
-  const verified = renderRadeonCenter(radeonModel(true))
-  assert.doesNotMatch(verified, /data-action="use-xess-fallback" disabled/)
-  assert.match(verified, /Use only when diagnosing an FSR runtime issue/)
+test('Radeon recovery offers AMD FSR Auto without a foreign-runtime action', () => {
+  const html = renderRadeonCenter(radeonModel())
+  assert.match(html, /AMD-only runtime/)
+  assert.match(html, /data-action="restore-fsr"/)
+  assert.doesNotMatch(html, /use-xess-fallback/)
 })
 
 test('a legacy 8x INI request is shown and timed at the real 2x cap on Radeon', () => {
-  assert.equal(selectedFgGenerator({ frame_generator: 'xess' }), 'xess')
+  assert.equal(selectedFgGenerator({ frame_generator: 'xess' }), 'fsr')
   assert.equal(selectedFgGenerator({ frame_generator: 'fsr' }), 'fsr')
   assert.equal(effectiveFgValue({ frame_generation: '8x' }, rx9060xt), '2x')
   assert.equal(effectiveFgValue({ frame_generator: 'xess', frame_generation: '4x' }, rx9060xt), '2x')
-  assert.equal(effectiveFgValue({ frame_generator: 'xess', frame_generation: '4x' }, arcB580), '4x')
+  assert.equal(effectiveFgValue({ frame_generator: 'xess', frame_generation: '4x' }, arcB580), '2x')
   assert.equal(effectiveFgValue({ frame_generation: 'default' }, rx9060xt), 'default')
 
   const html = renderDashboard(dashboardModel({
@@ -99,8 +95,7 @@ test('a legacy 8x INI request is shown and timed at the real 2x cap on Radeon', 
   const button = rate => html.match(new RegExp(`<button[^>]*data-fg-rate="${rate}"[^>]*>`))[0]
   assert.match(button('2x'), /aria-checked="true"/)
   assert.doesNotMatch(button('2x'), /disabled/)
-  assert.match(button('8x'), /aria-checked="false"/)
-  assert.match(button('8x'), /disabled/)
+  assert.equal(html.includes('data-fg-rate="8x"'), false)
 
   // Latency must use the clamped rate too, never a fictitious 8x pacing.
   const live = frame_generation => ({
@@ -111,11 +106,22 @@ test('a legacy 8x INI request is shown and timed at the real 2x cap on Radeon', 
   assert.equal(renderUpscalingLatency(live('8x')), renderUpscalingLatency(live('2x')))
 })
 
-test('XeSS is presented as a selected target until the Console confirms the loaded provider', () => {
+test('legacy provider selections are presented as AMD FSR targets', () => {
   const html = renderDashboard(dashboardModel({
-    upscaler: 'xess', frame_generator: 'xess', frame_generation: '2x',
+    upscaler: 'xess', frame_generator: 'dlss', frame_generation: '2x',
   }))
-  assert.match(html, /XeSS compatibility mode is selected, not confirmed/)
-  assert.match(html, /XeSS · target/)
-  assert.doesNotMatch(html, /XeSS compatibility mode is active/)
+  assert.match(html, /FSR 4 · target/)
+  assert.doesNotMatch(html, /XeSS · target|DLSS · target/)
+})
+
+test('Radeon Center exposes 240 FPS as the highest selectable frame-rate cap', () => {
+  const model = radeonModel()
+  model.values.frame_rate = '240'
+  const html = renderRadeonCenter(model)
+  const select = html.match(/<select[^>]*data-setting="frame_rate"[^>]*>([\s\S]*?)<\/select>/)
+  assert.ok(select, 'frame-rate selector')
+  const rates = [...select[1].matchAll(/<option value="(\d+)"/g)].map(match => Number(match[1]))
+  assert.deepEqual(rates, [30, 60, 75, 90, 120, 144, 165, 240])
+  assert.equal(Math.max(...rates), 240)
+  assert.match(select[1], /<option value="240" selected>240 FPS<\/option>/)
 })

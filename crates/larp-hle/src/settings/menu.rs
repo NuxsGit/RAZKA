@@ -136,11 +136,7 @@ pub(super) struct Menu {
 /// at the launch alone.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
     (0..s.opts.len())
-        .filter(|&i| {
-            s.opts[i].def.page == PAGES[page]
-                && !s.opts[i].def.at_launch()
-                && !s.opts[i].def.ini_only()
-        })
+        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch())
         .collect()
 }
 
@@ -154,7 +150,7 @@ fn pick(index: usize) -> Pick {
 
 /// Hide choices the active profile, output or backend cannot really use.
 /// `fg_cap` counts generated frames (1 = 2x); the INI still accepts higher
-/// rates for DLSS/XeSS on Arc and for moving a file between GPUs.
+/// rates are clamped when an older INI is read.
 fn hidden_with(
     def: &larp_game::settings::Setting,
     index: usize,
@@ -162,10 +158,17 @@ fn hidden_with(
     fg_cap: u32,
 ) -> bool {
     let native_hidden = matches!(def.target, Target::UpscalerScale)
-        && pick(index).is_some_and(|i| def.choices[i].value == 1.0)
-        && !native_available;
+        && pick(index).is_some_and(|i| {
+            def.choices
+                .get(i)
+                .is_none_or(|choice| choice.value == 1.0 && !native_available)
+        });
     let fg_hidden = matches!(def.target, Target::FrameGeneration)
-        && pick(index).is_some_and(|i| def.choices[i].value > f64::from(fg_cap));
+        && pick(index).is_some_and(|i| {
+            def.choices
+                .get(i)
+                .is_none_or(|choice| choice.value > f64::from(fg_cap))
+        });
     native_hidden || fg_hidden
 }
 
@@ -174,8 +177,8 @@ fn hidden(def: &larp_game::settings::Setting, index: usize) -> bool {
     hidden_with(
         def,
         index,
-        larp_gpu::dlss::native_available(),
-        larp_gpu::dlssfg::menu_cap(),
+        larp_gpu::upscaler::native_available(),
+        larp_gpu::framegen::menu_cap(),
     )
 }
 
@@ -215,8 +218,8 @@ fn step_choice(def: &larp_game::settings::Setting, from: usize, step: usize, n: 
         from,
         step,
         n,
-        larp_gpu::dlss::native_available(),
-        larp_gpu::dlssfg::menu_cap(),
+        larp_gpu::upscaler::native_available(),
+        larp_gpu::framegen::menu_cap(),
     )
 }
 
@@ -1181,41 +1184,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fsr_and_non_arc_xess_menu_cannot_reach_4x_or_8x_from_a_saved_2x() {
+    fn amd_frame_generation_menu_cycles_only_default_off_and_2x() {
         let def = larp_game::settings::SETTINGS
             .iter()
             .find(|setting| setting.target == Target::FrameGeneration)
             .unwrap();
         let n = def.choices.len() + 1;
-        assert_eq!(n, 9, "Default plus off, 2x through 8x");
-
-        for cap in [1, larp_gpu::dlssfg::MOST_GENERATED] {
-            // Menu indices: 0 Default, 1 off, 2 = 2x, .., 8 = 8x.
-            for menu_index in 0..n {
-                let hidden = hidden_with(def, menu_index, true, cap);
-                assert_eq!(
-                    hidden,
-                    pick(menu_index).is_some_and(|i| def.choices[i].value > f64::from(cap)),
-                    "menu index {menu_index} at cap {cap}"
-                );
-                if !hidden {
-                    for step in [1, n - 1] {
-                        let next = step_choice_with(def, menu_index, step, n, true, cap);
-                        assert!(!hidden_with(def, next, true, cap));
-                    }
-                }
+        assert_eq!(n, 3, "Default plus Off and 2x");
+        let cap = larp_gpu::framegen::MOST_GENERATED;
+        assert_eq!(cap, 1);
+        for menu_index in 0..n {
+            assert!(!hidden_with(def, menu_index, true, cap));
+            for step in [1, n - 1] {
+                let next = step_choice_with(def, menu_index, step, n, true, cap);
+                assert!(!hidden_with(def, next, true, cap));
             }
         }
-        // Regression from the RX 9060 XT log: a saved 2x used to walk to 8x/4x.
-        // At FSR's cap of one generated frame, 2x wraps to Default instead.
-        assert_eq!(step_choice_with(def, 2, 1, n, true, 1), 0);
-        assert_eq!(step_choice_with(def, 2, n - 1, n, true, 1), 1);
-        assert_eq!(step_choice_with(def, 2, 1, n, true, 3), 3);
-        // A legacy 8x opens on the effective 2x without rewriting the file,
-        // and confirmation of an out-of-cap index is refused by `hidden`.
+        assert_eq!(step_choice_with(def, 2, 1, n, true, cap), 0);
+        assert_eq!(step_choice_with(def, 2, n - 1, n, true, cap), 1);
+        // A legacy 8x opens on effective 2x; an invalid saved index is hidden.
         assert_eq!(fallback_edit(def), 2);
         assert_eq!(pick(fallback_edit(def)), Some(1));
-        assert!(hidden_with(def, 8, true, 1));
+        assert!(hidden_with(def, 2, true, 0));
+        assert!(hidden_with(def, 8, true, cap));
     }
 
     #[test]

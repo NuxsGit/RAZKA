@@ -1,5 +1,5 @@
 //! AMD FSR in place of the title's FidelityFX upscaler: the second answer
-//! of [`crate::dlss`], whose four entry points pass a context made for FSR
+//! of [`crate::upscaler`], whose four entry points pass a context made for FSR
 //! here. The title's descriptions are FidelityFX's public API, the same
 //! structures AMD's PC runtime takes ([`crate::ffx`]), so FSR is the title's
 //! own calls passed on with what names the console replaced by the host's:
@@ -345,6 +345,9 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     let Some(api) = ffx::api() else {
         return refused("no FidelityFX runtime", ffx::ERROR);
     };
+    if ffx::device_removed() {
+        return refused("the host device is removed", ffx::ERROR);
+    }
     let Some(mut backend) = ffx::backend() else {
         return refused("no host device", ffx::ERROR);
     };
@@ -437,7 +440,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
 /// memory queries passed to the runtime on its context, with no chain (each
 /// is a header, plain values and out pointers into the title's memory).
 /// None: not passed (no runtime context, or another query), for
-/// [`crate::dlss::query`] to answer.
+/// [`crate::upscaler::query`] to answer.
 pub(crate) fn query(ctx: &Context, desc: *mut u8) -> Option<u32> {
     let runtime = ctx.runtime.as_ref()?;
     let api = ffx::api()?;
@@ -500,6 +503,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
     let _zone = larp_tracy::zone!("upscaler: FSR dispatch");
     // SAFETY: the title's description of this type.
     let title = unsafe { desc.cast::<DispatchUpscale>().read_unaligned() };
+    if ffx::device_removed() {
+        SKIPPED.fetch_add(1, Relaxed);
+        return ffx::ERROR;
+    }
     let Some(api) = ffx::api() else {
         return ffx::ERROR;
     };
@@ -537,8 +544,8 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         }
         let host: Vec<_> = (0..7)
             .map(|i| match i {
-                OUTPUT => crate::dlss::output_resource(list, named[i]),
-                _ => crate::dlss::input_resource(list, named[i]),
+                OUTPUT => crate::upscaler::output_resource(list, named[i]),
+                _ => crate::upscaler::input_resource(list, named[i]),
             })
             .collect();
         let missing: Vec<usize> = REQUIRED
@@ -638,10 +645,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         }
         // The frame's depth, motion vectors and camera, for the frame
         // generated at its present.
-        crate::dlssfg::dispatched(
+        crate::framegen::dispatched(
             list,
             title_list,
-            &crate::dlssfg::Dispatched {
+            &crate::framegen::Dispatched {
                 depth: named[1],
                 vectors: named[2],
                 render: title.render,
