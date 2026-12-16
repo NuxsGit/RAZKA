@@ -139,3 +139,11 @@ test('compact dashboard keeps launch in the footer and preserves expanded Radeon
   assert.match(open, /id="gpu-telemetry-body"/)
   assert.doesNotMatch(closed, /data-action="topbar-launch"|RED DEAD|The West, unleashed\./i)
 })
+
+test('dashboard column layout is not invalidated by unsupported nested has selectors', () => {
+  const css = readFileSync(new URL('../src/noir.css', import.meta.url), 'utf8')
+  assert.match(css, /\.dashboard-grid\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/s)
+  assert.doesNotMatch(css, /\.dashboard-grid[^{}]*:has\(/)
+  assert.match(css, /@media\s*\(max-width:\s*860px\)[\s\S]*?:root\[data-theme\][\s\S]*?--rail-width:\s*74px/)
+  assert.match(css, /\.dashboard-grid\s*>\s*\*[^{}]*\{[^}]*min-width:\s*0/s)
+})
