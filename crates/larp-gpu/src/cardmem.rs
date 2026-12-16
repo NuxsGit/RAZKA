@@ -96,14 +96,30 @@ pub(crate) fn class(pool: Pool) -> Class {
 /// The budget the launch asked for, in bytes; 0: the system's.
 static ASKED: AtomicU64 = AtomicU64::new(0);
 
+/// Largest working budget on cards with more memory. Before [`Figures::target`]'s
+/// own margin, 14.5 GiB leaves headroom for the driver, OS and DXGI's moving
+/// process budget instead of chasing roughly 15.5 GiB on a 16 GiB card.
+const BUDGET_MOST: u64 = (14 << 30) + (512 << 20);
+
+/// The working budget: the system budget, any lower launch request, and the
+/// large-card safety ceiling. `asked == 0` means no launch override.
+fn working_budget(system: u64, asked: u64) -> u64 {
+    let available = if asked == 0 {
+        system
+    } else {
+        system.min(asked)
+    };
+    available.min(BUDGET_MOST)
+}
+
 /// The launch names a budget of the card's memory (`larp run
 /// --card-budget`), in bytes: it takes the place of the system's where it
-/// is lower. Call before the title runs.
+/// is lower, bounded by [`BUDGET_MOST`]. Call before the title runs.
 pub fn ask(budget: Option<u64>) {
     ASKED.store(budget.unwrap_or(0), Relaxed);
     if let Some(b) = budget {
         tracing::info!(
-            "card memory: budget {} MB (--card-budget); the lower of it and the system's holds",
+            "card memory: budget {} MB (--card-budget); the lower of it, the system's and the 14.5 GiB ceiling holds",
             b >> 20
         );
     }
@@ -112,7 +128,8 @@ pub fn ask(budget: Option<u64>) {
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
-    /// The budget: the system's, or the launch's where that is lower.
+    /// The working budget: the system's, a lower launch request, and
+    /// [`BUDGET_MOST`], whichever is smallest.
     pub(crate) budget: u64,
     /// The system's own budget.
     pub(crate) system: u64,
@@ -203,11 +220,7 @@ pub(crate) fn fresh_figures() -> Option<Figures> {
     crate::host::host()
         .and_then(|h| h.video_memory())
         .map(|[system, used, ..]| Figures {
-            budget: if asked == 0 {
-                system
-            } else {
-                system.min(asked)
-            },
+            budget: working_budget(system, asked),
             system,
             used,
         })
@@ -749,6 +762,29 @@ mod tests {
     const GIB: u64 = 1 << 30;
     /// A Series S-like budget: what the system gives an 8 GB card.
     const EIGHT_GB_BUDGET: u64 = 71 * GIB / 10;
+
+    #[test]
+    fn large_cards_cap_the_working_budget_without_hiding_the_system_budget() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(BUDGET_MOST, 14 * GIB + 512 * MIB);
+        for system in [0, EIGHT_GB_BUDGET, 8 * GIB, 12 * GIB, BUDGET_MOST] {
+            assert_eq!(working_budget(system, 0), system);
+        }
+        assert_eq!(working_budget(16 * GIB, 0), BUDGET_MOST);
+        assert_eq!(working_budget(24 * GIB, 0), BUDGET_MOST);
+        assert_eq!(working_budget(24 * GIB, 12 * GIB), 12 * GIB);
+        assert_eq!(working_budget(16 * GIB, 15 * GIB), BUDGET_MOST);
+        assert_eq!(working_budget(12 * GIB, 20 * GIB), 12 * GIB);
+
+        let f = Figures {
+            budget: working_budget(16 * GIB, 0),
+            system: 16 * GIB,
+            used: 0,
+        };
+        assert_eq!(f.system, 16 * GIB);
+        assert_eq!(f.target(), BUDGET_MOST - BUDGET_MOST / 32);
+        assert!(f.system - f.target() > 3 * GIB / 2);
+    }
 
     #[test]
     fn an_eight_gb_card_keeps_room_for_the_upscaler_and_frame_generation() {
