@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.26.6 - Refined launcher design
+
+- Refined the launcher with a compact, rounded dark interface and a red, black and grey palette.
+  The Play view uses a simpler settings-first layout, with the launch action in the footer and
+  Radeon profiles and telemetry available in an expandable section.
+- Removed the former promotional artwork and title-specific copy from the launcher. Preserved
+  shader preparation, launch readiness checks, settings and Radeon controls.
+- Added coverage for the footer launch action and expandable Radeon controls. Physical game and
+  GPU validation was not performed for this release.
+
 ## 0.26.5 - Ultrawide high-ASLR compatibility
 
 - Search for executable HUD and page-pool memory below the game image when allocation above it

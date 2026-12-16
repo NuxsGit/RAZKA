@@ -35,9 +35,7 @@ export function renderShell(tab: Tab): string {
           <div class="wordmark" data-tauri-drag-region aria-label="RAZKA ${tx('PAR NUXSDEV')}">
             <span class="wordmark-name" data-tauri-drag-region>RAZKA<span class="wordmark-mark">.</span></span>
             <span class="wordmark-by" data-tauri-drag-region>${tx('PAR NUXSDEV')}</span>
-            <span class="wordmark-edition">OBSIDIAN / CRIMSON</span>
           </div>
-          <div class="rail-section-label">${tx('Navigation')}</div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
             ${NAVIGATION.map(item => `
               <button type="button" class="nav-item" id="tab-${item.id}" role="tab"
@@ -52,16 +50,15 @@ export function renderShell(tab: Tab): string {
               </button>`).join('')}
           </nav>
           <div class="rail-footer">
-            <div class="rail-section-label">${tx('Project & support')}</div>
             <div class="rail-links">
               <button type="button" class="rail-link github" data-action="open-link" data-link="github" data-url="${RAZKA_LINKS.github}" title="${tx('Open RAZKA on GitHub and report a bug')}">
                 <span class="rail-link-icon">${githubIcon}</span>
-                <span class="rail-link-text"><strong>${tx('GitHub RAZKA')}</strong><small>${tx('Report a bug')}</small></span>
+                <span class="rail-link-text"><strong>${tx('GitHub RAZKA')}</strong></span>
                 <span class="rail-link-arrow">↗</span>
               </button>
               <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" data-url="${RAZKA_LINKS.kofi}" title="${tx('Support RAZKA on Ko-fi')}">
                 <span class="rail-link-icon">${icons.kofi}</span>
-                <span class="rail-link-text"><strong>${tx('Support RAZKA')}</strong><small>${tx('Buy me a Ko-fi')}</small></span>
+                <span class="rail-link-text"><strong>${tx('Support RAZKA')}</strong></span>
                 <span class="rail-link-arrow">↗</span>
               </button>
             </div>
@@ -97,8 +94,8 @@ export function renderShell(tab: Tab): string {
           <span class="rail-status-text" id="rail-status-text" aria-live="polite">${tx('Initializing…')}</span>
           <span class="live-chip" id="topbar-live-chip" hidden><span class="dot live"></span><span class="live-chip-label" id="topbar-live-label"></span></span>
         </button>
-        <span class="actionbar-tech mono">DX12 · FIDELITYFX · RDNA</span>
         <button type="button" class="btn sm text" data-process="shaders" disabled>${icons.shaders}<span>${tx('Prepare Shaders')}</span></button>
+        <button type="button" class="dashboard-play-button" id="topbar-launch" data-action="topbar-launch" disabled>${icons.play}<span>${tx('Play')}</span></button>
       </footer>
     </div>`
 }

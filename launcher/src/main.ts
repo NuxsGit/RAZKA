@@ -104,6 +104,7 @@ import './theme.css'
 import './style.css'
 import './shell.css'
 import './obsidian.css'
+import './noir.css'
 
 const TITLE_CASE: Values = {
   default: 'Auto',
@@ -1203,7 +1204,7 @@ function renderPlay(): string {
         <footer class="facts-bar" id="play-facts">${renderFactsBarInner()}</footer>
       </div>`
   }
-  return renderDashboard(dashboardModel())
+  return renderDashboard(dashboardModel(), !!document.querySelector<HTMLDetailsElement>('.dashboard-more')?.open)
 }
 
 /* ============================================================================
@@ -1963,7 +1964,6 @@ function renderKeybindsTab(): string {
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row"><span class="setting-label">${tx('Vehicle Camera Auto-Center')}</span></div>
-            <p class="setting-desc">${tx('Auto holds the camera free for 1.5s after mouse motion (GTA V PC feel). F8 cycles live in-game.')}</p>
           </div>
           <div class="setting-control-cell">
             ${renderChoices('kb-autocenter', 'vehicleAutoCenter', 'Vehicle Camera Auto-Center', b.vehicleAutoCenter, autoCenterOptions)}
@@ -3722,7 +3722,7 @@ function drawUpdateUi(): void {
       railBtn.title = t('RAZKA v{0} is available — click to install', updateInfo.latestVersion)
     } else {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">${tx('Check updates')}</span>`
-      railBtn.title = t('RAZKA v{0} — check for updates (GitHub, mirror git.gtahub.st)', version)
+      railBtn.title = t('Check for updates')
     }
   }
 

@@ -125,3 +125,17 @@ test('Radeon Center exposes 240 FPS as the highest selectable frame-rate cap', (
   assert.equal(Math.max(...rates), 240)
   assert.match(select[1], /<option value="240" selected>240 FPS<\/option>/)
 })
+
+test('compact dashboard keeps launch in the footer and preserves expanded Radeon controls', () => {
+  const shell = renderShell('Play')
+  assert.match(shell, /<footer class="actionbar">[\s\S]*id="topbar-launch"/)
+  assert.equal((shell.match(/id="topbar-launch"/g) ?? []).length, 1)
+  const model = dashboardModel({ upscaler: 'fsr', frame_generation: 'default' })
+  const closed = renderDashboard(model)
+  const open = renderDashboard(model, true)
+  assert.match(closed, /<details class="dashboard-more">/)
+  assert.match(open, /<details class="dashboard-more" open>/)
+  assert.match(open, /data-radeon-preset=/)
+  assert.match(open, /id="gpu-telemetry-body"/)
+  assert.doesNotMatch(closed, /data-action="topbar-launch"|RED DEAD|The West, unleashed\./i)
+})
