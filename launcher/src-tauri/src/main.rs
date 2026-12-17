@@ -6,6 +6,7 @@ mod cpu;
 mod hardware;
 mod legacy_migration;
 mod mods;
+mod mod_catalog;
 mod pcsetup;
 mod process;
 mod runtimes;
@@ -469,6 +470,29 @@ async fn migrate_legacy_install(
 }
 
 #[tauri::command]
+async fn mod_catalog() -> Reply<Vec<mod_catalog::CatalogMod>> {
+    async_runtime::spawn_blocking(|| reply(mod_catalog::fetch()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_mod_releases(repo: String) -> Reply<()> {
+    reply((|| {
+        ensure!(mod_catalog::valid_repo(&repo), "Invalid repository name");
+        let explorer = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .context("The Windows folder could not be located")?
+            .join("explorer.exe");
+        process::command(explorer)
+            .arg(format!("https://github.com/{repo}/releases"))
+            .spawn()
+            .context("Opening mod releases")?;
+        Ok(())
+    })())
+}
+
+#[tauri::command]
 fn open_link(name: String) -> Reply<()> {
     reply((|| {
         let url = COMMUNITY_LINKS
@@ -822,6 +846,8 @@ fn main() {
             toggle_vise,
             toggle_vise_item,
             open_link,
+            mod_catalog,
+            open_mod_releases,
             open_radeon_software,
             pc_checks,
             pc_fix,

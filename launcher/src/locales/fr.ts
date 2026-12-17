@@ -1,6 +1,15 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Search mods": "Rechercher un mod",
+  "Loading…": "Chargement…",
+  "PortWatch mod library": "Bibliothèque de mods PortWatch",
+  "Community catalogue. Downloads open on GitHub; review each mod before installing.": "Catalogue communautaire. Les téléchargements s’ouvrent sur GitHub ; vérifiez chaque mod avant de l’installer.",
+  "Refresh library": "Actualiser la bibliothèque",
+  "Load library": "Charger la bibliothèque",
+  "Could not load the mod library. Try again later.": "Impossible de charger la bibliothèque de mods. Réessayez plus tard.",
+  "{0} projects · compatibility is not guaranteed.": "{0} projets · compatibilité non garantie.",
+  "View downloads": "Voir les téléchargements",
   "Turn on Frame Generation above to choose Auto or FSR.": "Activez la génération d’images ci-dessus pour choisir Auto ou FSR.",
   "FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.": "FSR FG produit une image interpolée (2×). Les anciennes demandes supérieures sont limitées à 2×.",
   "Choose Auto or FSR to adjust this.": "Choisissez Auto ou FSR pour ajuster ce réglage.",
