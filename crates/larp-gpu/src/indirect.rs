@@ -756,6 +756,31 @@ pub(crate) fn guard_enabled() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_GUARD_RT_DISPATCH").is_ok_and(|s| s.trim() == "1"))
 }
 
+/// The mesh guard is experimental and must be requested explicitly.
+pub(crate) fn mesh_guard_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_GUARD_MESH_INDIRECT").is_ok_and(|s| s.trim() == "1")
+    })
+}
+
+/// Copy mesh arguments into scratch and bound them on the GPU, without
+/// touching the title's original argument or count buffers. This shares the
+/// list's finite work budget with other clamps; it can drop legitimate work.
+pub(crate) fn bound_mesh(
+    list: &HostList,
+    src: (&ID3D12Resource, u64),
+    stride: u32,
+    records: u32,
+    count: Option<(&ID3D12Resource, u64)>,
+) -> Option<(ID3D12Resource, u64)> {
+    let spec = (10, stride, records);
+    let bytes = validate_layout(spec, src.1, count.map(|(_, off)| off))?;
+    let (c, budget) = (clamp()?, list.budget()?);
+    let (dst, at) = list.indirect_slot(bytes)?;
+    clamp_into_at(list, c, (&dst, at), budget, src, count, spec, 0).then_some((dst, at))
+}
+
 /// Only apply to known lighting programs, never to all compute dispatches.
 pub(crate) fn guarded(hash: &str) -> bool {
     GUARDED.binary_search(&hash).is_ok()
@@ -1024,6 +1049,16 @@ mod guarded_tests {
         assert_eq!(validate_layout((2, 8, 1), 0, None), None);
         assert_eq!(validate_layout((2, 12, 1), 0, Some(2)), None);
         assert_eq!(validate_layout((2, 16, u32::MAX), 0, None), None);
+    }
+
+    #[test]
+    fn guarded_mesh_layout_checks_stride_offsets_and_size() {
+        assert_eq!(validate_layout((10, 12, 1), 0, None), Some(12));
+        assert_eq!(validate_layout((10, 16, 3), 4, Some(8)), Some(48));
+        assert_eq!(validate_layout((10, 8, 1), 0, None), None);
+        assert_eq!(validate_layout((10, 12, 1), 2, None), None);
+        assert_eq!(validate_layout((10, 12, 1), 0, Some(2)), None);
+        assert_eq!(validate_layout((10, 16, u32::MAX), 0, None), None);
     }
 
     #[test]

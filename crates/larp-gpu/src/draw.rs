@@ -9013,6 +9013,19 @@ impl State {
                 ran_compute = true;
                 crate::indirect::bound_split(list, (&args.buffer, offset), hash.unwrap_or_default())
                     .map(|(b, o)| (Some(b), o, kind, stride))
+            } else if kind == MESH && max != 0 && crate::indirect::mesh_guard_enabled() {
+                let count_arg = counter.as_ref().map(|(s, at)| (&s.buffer, s.offset(*at)));
+                ran_compute = true;
+                crate::indirect::bound_mesh(list, (&args.buffer, offset), stride, max, count_arg)
+                    .map(|(b, o)| {
+                        static LOGGED: std::sync::Once = std::sync::Once::new();
+                        LOGGED.call_once(|| {
+                            tracing::info!(
+                                "indirect mesh guard recorded (LARP_GUARD_MESH_INDIRECT=1)"
+                            )
+                        });
+                        (Some(b), o, kind, stride)
+                    })
             } else if kind == DISPATCH
                 && max != 0
                 && crate::indirect::guard_enabled()

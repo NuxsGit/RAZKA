@@ -11,14 +11,14 @@ Audit **préliminaire**, non exhaustif, du checkout `arena/323a591e-razka` (déc
 
 ## Checklist phases 1–7
 
-Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le code ; `[PARTIEL]` = seulement une partie ou un mécanisme voisin ; `[MANQUANT]` = demandé non identifié dans le dépôt, ce qui n'exclut pas un mécanisme externe du pilote. Statut final : hors le cap de workers non compilé du point 3, les points partiels/manquants restent **À FAIRE**. L'état final ne prétend donc pas être un des statuts de complétion demandés.
+Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le code ; `[PARTIEL]` = seulement une partie ou un mécanisme voisin ; `[MANQUANT]` = demandé non identifié dans le dépôt, ce qui n'exclut pas un mécanisme externe du pilote. Statut final : hors les ajouts expérimentaux non compilés des points 3 et 4, les points partiels/manquants restent **À FAIRE**. L'état final ne prétend donc pas être un des statuts de complétion demandés.
 
 | # | Point | Initial | Final | Éléments / limites |
 |---|---|---|---|---|
 | 1 | Handle de size query limité aux buffers | DÉJÀ PRÉSENT | DÉJÀ PRÉSENT | `crates/larp-shader/src/emit/lower.rs`, `size_view_handle` ; validation GPU à faire |
 | 2 | PLAIN_INTS et inversion AST | PARTIEL | À FAIRE | `crates/larp-shader/src/emit/lower.rs`, `emit/mod.rs` ; couverture complète des réécritures à vérifier |
 | 3 | Switches AMD, wave, heap, workers, glass | PARTIEL | PARTIEL — NON COMPILÉ | `emit/mod.rs`, `descriptor/host.rs`, `pipeline/make.rs` : cap de 8 workers AMD étendu aux overrides explicites sous flag opt-in, tests Rust ajoutés mais non exécutés ; wave tuning non vérifié ; glass dépend de l’appareil |
-| 4 | Guards GPU RT et mesh | PARTIEL | À FAIRE | `crates/larp-gpu/src/indirect.rs`, `draw.rs` : guard RT opt-in ; guard mesh demandé non identifié |
+| 4 | Guards GPU RT et mesh | PARTIEL | PARTIEL — NON COMPILÉ | `crates/larp-gpu/src/indirect.rs`, `draw.rs` : guard RT existant ; guard mesh expérimental opt-in, non validé |
 | 5 | Ring upload persistant ReBAR | PARTIEL | À FAIRE | `crates/larp-gpu/src/hostmem.rs`, `heaps.rs` ; contrat ring/ReBAR demandé non établi |
 | 6 | Hiérarchie descriptor heap/buffer/sets Vulkan | MANQUANT | À FAIRE | Backend Vulkan externe ; `crates/larp-gpu/src/descriptor/` utilise D3D12 |
 | 7 | Root signatures <13 DWORD et push constants | PARTIEL | À FAIRE | `crates/larp-gpu/src/pipeline/host.rs` ; limite et mapping Vulkan non établis |
@@ -70,6 +70,7 @@ Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le c
 ### Implémenté mais non compilé
 
 - Phase 1, point 3 : `crates/larp-gpu/src/pipeline/make.rs` plafonne à 8 les workers AMD avec `RAZKA_AMD_WORKER_CAP=1`, même lorsqu'un override explicite (`LARP_PIPELINE_WORKERS`, `LARP_PRELOAD_THREADS` ou `LARP_PRELOAD_CPU`) demande davantage, et journalise le plafonnement. Les autres vendeurs et les valeurs jusqu'à 8 restent inchangés. Tests unitaires ajoutés mais **non exécutés** faute de toolchain Rust ; la validation Windows et les mesures de performance restent indispensables. Ce cap limite les workers de la file, pas nécessairement toute compilation simultanée sur les threads du titre. Sans ce flag le comportement existant est préservé.
+- Phase 1, point 4 : `LARP_GUARD_MESH_INDIRECT=1` active un clamp GPU expérimental pour `ExecuteIndirect` mesh : les enregistrements actifs sont copiés en scratch, les `x` > 65 535 sont vidés et `y/z` sont plafonnés à 1 (les zéros restent à zéro). La passe préexistante applique aussi un budget global par liste, susceptible de supprimer du travail légitime ; elle ne modifie pas les arguments/count d'origine. En cas d'échec d'allocation/compilation de la passe, le draw concerné est refusé. Tests de layout ajoutés, mais **non compilés et non exécutés** ; aucun test GPU ou preuve d'absence de stall. Sans le flag le chemin préexistant reste inchangé.
 - Le reste des phases 1–7 et l'audit intégral restent à faire ; aucun bénéfice en jeu ni correction de crash n'est démontré.
 
 ### Dépendances externes
@@ -80,7 +81,7 @@ Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le c
 ### Commits et fichiers
 
 - Phase 0 : `NIGHTLY_CHANGELOG.md` (identifiant via `git log -- NIGHTLY_CHANGELOG.md`).
-- Phase 1 : `crates/larp-gpu/src/pipeline/make.rs` et mise à jour de ce journal (identifiant via `git log -- crates/larp-gpu/src/pipeline/make.rs`).
+- Phase 1 : `crates/larp-gpu/src/pipeline/make.rs`, `crates/larp-gpu/src/indirect.rs`, `crates/larp-gpu/src/draw.rs` et ce journal (identifiants via `git log -- <fichier>`).
 
 ## Tests effectués
 
@@ -101,4 +102,4 @@ Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le c
 
 ### Variables existantes à examiner (non exhaustif)
 
-`LARP_THIN_TRACE_MS`, `LARP_PSO_BIND_TRACE_US` : traces de timing ; consulter leurs parseurs pour unités et valeurs. `LARP_GUARD_RT_DISPATCH=1` active le guard RT expérimental ; `LARP_UNCAPPED_VIEWS=1` est un opt-in potentiellement dangereux sur AMD ; `LARP_AMD_GLASS_PREPASS=1` force la pré-passe. `LARP_PLAIN_INTS`, `LARP_BVH_FENCES`, `LARP_HEAP_FIRST_LANE`, `LARP_COHERENT_VIEWS`, `LARP_NO_LIVE_QUADS`, `LARP_KILLS_GO_ON` sont définis dans `crates/larp-shader/src/emit/mod.rs` ; vérifier leurs règles exactes avant expérimentation. `RAZKA_AMD_WORKER_CAP=1` est un flag expérimental non compilé, à ne tester qu’après validation ; `LARP_PIPELINE_WORKERS` et `LARP_IN_WORLD_PIPELINE_WORKERS` influencent la compilation ; noter les valeurs dans les mesures. Ne pas supposer que `FRAMETIMES`, `LARP_PIPELINE_TRACE`, `LARP_PREPARE_ONLY`, `LARP_PREPARE_SAVE` ou `LARP_GUARD_MESH_INDIRECT` fonctionnent : ils n'ont pas été trouvés.
+`LARP_THIN_TRACE_MS`, `LARP_PSO_BIND_TRACE_US` : traces de timing ; consulter leurs parseurs pour unités et valeurs. `LARP_GUARD_RT_DISPATCH=1` active le guard RT expérimental ; `LARP_UNCAPPED_VIEWS=1` est un opt-in potentiellement dangereux sur AMD ; `LARP_AMD_GLASS_PREPASS=1` force la pré-passe. `LARP_PLAIN_INTS`, `LARP_BVH_FENCES`, `LARP_HEAP_FIRST_LANE`, `LARP_COHERENT_VIEWS`, `LARP_NO_LIVE_QUADS`, `LARP_KILLS_GO_ON` sont définis dans `crates/larp-shader/src/emit/mod.rs` ; vérifier leurs règles exactes avant expérimentation. `RAZKA_AMD_WORKER_CAP=1` est un flag expérimental non compilé, à ne tester qu’après validation ; `LARP_PIPELINE_WORKERS` et `LARP_IN_WORLD_PIPELINE_WORKERS` influencent la compilation ; noter les valeurs dans les mesures. Ne pas supposer que `FRAMETIMES`, `LARP_PIPELINE_TRACE`, `LARP_PREPARE_ONLY`, `LARP_PREPARE_SAVE` fonctionnent : ils n'ont pas été trouvés. `LARP_GUARD_MESH_INDIRECT=1` désigne le nouveau guard expérimental, non compilé ni validé sur GPU.
