@@ -16477,7 +16477,10 @@ fn apply_frame_latency(swap_chain: &IDXGISwapChain3) {
     }
     // SAFETY: a live swap chain; 1..=4 is within DXGI's supported range.
     if let Err(e) = unsafe { swap_chain.SetMaximumFrameLatency(ahead) } {
-        tracing::warn!(error = %e, ahead, "frame pipeline: DXGI latency was not set; the present fence gate stays active");
+        static FAILURE_LOGGED: AtomicBool = AtomicBool::new(false);
+        if !FAILURE_LOGGED.swap(true, Ordering::Relaxed) {
+            tracing::info!(error = %e, ahead, "frame pipeline: DXGI swap-chain latency unavailable; using the present fence gate");
+        }
         return;
     }
     static LOGGED: AtomicBool = AtomicBool::new(false);

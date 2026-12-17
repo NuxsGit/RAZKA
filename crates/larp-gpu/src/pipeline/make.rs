@@ -436,6 +436,7 @@ impl Pending {
                 .iter()
                 .any(|shader| left_out_on_amd(&shader.hash)) =>
             {
+                SKIPPED_GLASS_PREPASS.fetch_add(1, Ordering::Relaxed);
                 tracing::info!(pipeline = %self.key, "skipping AMD glass prepass (LARP_AMD_GLASS_PREPASS=1 forces compilation)");
                 None
             }
@@ -1643,6 +1644,8 @@ pub fn wait_until_all_made() {
 
 /// Pipelines made of those ever queued (by workers and by title threads).
 static FINISHED: AtomicU64 = AtomicU64::new(0);
+// Attempts suppressed by the AMD glass policy, not necessarily distinct PSOs.
+static SKIPPED_GLASS_PREPASS: AtomicU64 = AtomicU64::new(0);
 
 /// One left the queue made.
 fn finished() {
@@ -1707,6 +1710,7 @@ fn progress() {
                             made,
                             skipped_with_blob = super::blobs::PASSED_OVER.load(Ordering::Relaxed),
                             manifest_skipped = super::manifest::SKIPPED.load(Ordering::Relaxed),
+                            skipped_glass_prepass = SKIPPED_GLASS_PREPASS.load(Ordering::Relaxed),
                             kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
                             kept_preloaded = KEPT_PRELOADED.load(Ordering::Relaxed),
                             preload_ram_skipped = PRELOAD_RAM_SKIPPED.load(Ordering::Relaxed),

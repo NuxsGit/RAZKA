@@ -192,16 +192,19 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = {
+    let (interval, configured_fps) = {
         let mut clock = clock();
         let interval = clock.effective_interval_us(length, current());
         clock.restart(interval);
-        interval
+        (interval, clock.configured_fps)
     };
     tracing::info!(
         ?interval,
         asked_us = length,
-        "frame interval: asked by the title"
+        ?configured_fps,
+        generated_each = crate::framegen::generated_each(),
+        overridden = length != 0 && interval != Duration::from_micros(u64::from(length)),
+        "frame interval: title request resolved"
     );
     S_OK
 }
