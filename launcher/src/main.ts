@@ -2051,14 +2051,14 @@ function drawSettingsTabContent(): void {
       <div class="flat-rows">
         <div class="setting-row">
           <div class="setting-info">
-            <span class="setting-label">${tx('RAZKA version')}</span>
+            <span class="setting-label">${boot.azkar ? 'AZKAR' : tx('RAZKA version')}</span>
             <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)}</bdi></p>
           </div>
-          <div class="setting-control-cell">
+          ${boot.azkar ? '' : `<div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">
               ${icons.revert}<span>${tx('Previous versions')}</span>
             </button>
-          </div>
+          </div>`}
         </div>
         ${gameTabLaunchFields.map(renderFieldByKey).join('')}
       </div>
@@ -3713,7 +3713,8 @@ function drawUpdateUi(): void {
   const version = boot?.appVersion || '0.2.0'
   const railBtn = el<HTMLButtonElement>('rail-update-btn')
   if (railBtn) {
-    railBtn.disabled = updateChecking || updateInstalling
+    railBtn.hidden = Boolean(boot?.azkar)
+    railBtn.disabled = Boolean(boot?.azkar) || updateChecking || updateInstalling
     railBtn.classList.toggle('has-update', Boolean(updateInfo?.updateAvailable))
     if (updateInstalling) {
       railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">${tx('Updating…')}</span>`
@@ -3778,7 +3779,7 @@ function drawUpdateUi(): void {
 }
 
 async function checkForUpdates(manual: boolean): Promise<void> {
-  if (updateChecking || updateInstalling) return
+  if (boot?.azkar || updateChecking || updateInstalling) return
   if (manual && updateInfo?.updateAvailable && updateDismissed) {
     updateDismissed = false
     drawUpdateUi()
@@ -3805,7 +3806,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
 // Fetch only on request. Keep the selected tag local to this dialog, separate
 // from the latest-version banner and any in-flight startup update check.
 async function showPreviousVersions(): Promise<void> {
-  if (updateInstalling || modsBusy || setupBusy || document.querySelector('dialog.version-picker')) return
+  if (boot?.azkar || updateInstalling || modsBusy || setupBusy || document.querySelector('dialog.version-picker')) return
   const dialog = document.createElement('dialog')
   dialog.className = 'version-picker'
   dialog.setAttribute('aria-labelledby', 'version-title')
@@ -4377,7 +4378,7 @@ async function syncWindowMaxState(): Promise<void> {
 }
 
 function mountShell(): void {
-  app.innerHTML = renderShell(tab)
+  app.innerHTML = renderShell(tab, boot.azkar)
 }
 
 const RADIOMETER_GROUPS: Record<string, string> = {

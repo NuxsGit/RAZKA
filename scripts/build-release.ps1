@@ -16,6 +16,8 @@ Packages existing builds. Both must carry a build ID of the current commit, from
 of this script.
 .PARAMETER SkipInstaller
 Builds only the portable package and removes any previous installer from dist.
+.PARAMETER Azkar
+Builds AZKAR as a separate portable-only experimental package with in-place updates disabled.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes, including untracked files (test builds only).
 .EXAMPLE
@@ -26,11 +28,13 @@ param(
     [string]$TargetDir = $env:CARGO_TARGET_DIR,
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
+    [switch]$Azkar,
     [switch]$AllowDirty,
     [switch]$Help
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Azkar) { $SkipInstaller = $true }
 if ($Help) {
     Get-Help $PSCommandPath -Detailed
     return
@@ -301,16 +305,17 @@ foreach ($source in $sources) {
 
 }
 
-$package = 'vodka-win64'
+$package = if ($Azkar) { 'azkar-win64' } else { 'vodka-win64' }
 $zipName = "$package.zip"
 $setupName = 'RAZKA-Setup.exe'
-$dist = Join-Path $repo 'dist'
+$dist = if ($Azkar) { Join-Path $repo 'dist\azkar' } else { Join-Path $repo 'dist' }
 $release = Join-Path $dist $package
 $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part')
 $payload = Join-Path $stage $package
 $backup = Join-Path $stage 'previous'
 
 $rootFiles = @('vodka.exe', 'razka-launcher.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
+if ($Azkar) { $rootFiles += @('azkar-portable.txt', 'AZKAR.md') }
 $subfolders = @{
     'linux' = '^((setup|run|common)\.sh|README\.md)$'
     'scripts' = '^get-runtimes\.ps1$'
@@ -330,6 +335,8 @@ $copies = [ordered]@{
     'licenses/D3D12MA-NOTICES.txt' = 'crates\larp-gpu\d3d12ma\NOTICES.txt'
     'licenses/VI-Ultrawide-CREDITS.txt' = 'crates\larp-ultrawide\CREDITS.txt'
 }
+
+if ($Azkar) { $copies['AZKAR.md'] = 'AZKAR.md' }
 
 # A release folder where someone installed runtimes or copied personal data is in use.
 if (Test-Path -LiteralPath $release) {
@@ -373,11 +380,16 @@ try {
         Copy-Item -LiteralPath $shaderFiles[$name].FullName -Destination (Join-Path $payload "shader-replace/$name")
     }
 
+    if ($Azkar) {
+        Set-Content -LiteralPath (Join-Path $payload 'azkar-portable.txt') -Encoding ascii -Value 'AZKAR experimental portable. Extract new builds separately; do not remove this marker.'
+    }
+
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = Join-Path $stage $zipName
     $entryNames = @('vodka.exe', 'razka-launcher.exe', 'vodka-launcher.exe') + @($copies.Keys) +
         @($shaderFiles.Keys | ForEach-Object { "shader-replace/$_" })
+    if ($Azkar) { $entryNames += 'azkar-portable.txt' }
     $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($entryName in $entryNames) {

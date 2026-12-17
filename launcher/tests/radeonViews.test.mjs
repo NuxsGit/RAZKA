@@ -163,3 +163,9 @@ test('dashboard uses available space while startup window is centered', () => {
   assert.match(css, /\.canvas\.is-dashboard\s+\.canvas-inner\s*\{[^}]*max-width:\s*1280px/s)
   assert.match(css, /\.dashboard-facts\s*\{[^}]*margin-top:\s*auto/s)
 })
+
+
+test('AZKAR shell is identified without changing the stable shell', () => {
+  assert.match(renderShell('Play', true), /wordmark-name[^>]*>AZKAR/)
+  assert.match(renderShell('Play'), /wordmark-name[^>]*>RAZKA/)
+})

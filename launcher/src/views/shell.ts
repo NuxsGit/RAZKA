@@ -17,12 +17,13 @@ export const NAVIGATION: readonly { id: Tab; label: string; icon: string }[] = [
   { id: 'Console', label: 'Console', icon: icons.console },
 ]
 
-export function renderShell(tab: Tab): string {
+export function renderShell(tab: Tab, azkar = false): string {
+  const product = azkar ? 'AZKAR' : 'RAZKA'
   const tx = (source: string) => esc(t(source))
   return `
     <div class="app-frame" id="app-frame">
       <div class="titlebar" data-tauri-drag-region>
-        <div class="titlebar-context" data-tauri-drag-region><span class="titlebar-dot"></span><span>RAZKA</span><span class="titlebar-separator">/</span><span>${tx('Radeon Edition')}</span></div>
+        <div class="titlebar-context" data-tauri-drag-region><span class="titlebar-dot"></span><span>${product}</span><span class="titlebar-separator">/</span><span>${tx('Radeon Edition')}</span></div>
         <div class="win-controls" role="group" aria-label="${tx('Window controls')}">
           <button type="button" class="win-btn" data-action="win-min" title="${tx('Minimize')}" aria-label="${tx('Minimize window')}">${icons.winMin}</button>
           <button type="button" class="win-btn" id="win-max-btn" data-action="win-max" title="${tx('Maximize')}" aria-label="${tx('Maximize window')}">${icons.winMax}</button>
@@ -32,8 +33,8 @@ export function renderShell(tab: Tab): string {
 
       <div class="shell">
         <aside class="rail" aria-label="${tx('Launcher navigation')}">
-          <div class="wordmark" data-tauri-drag-region aria-label="RAZKA ${tx('PAR NUXSDEV')}">
-            <span class="wordmark-name" data-tauri-drag-region>RAZKA<span class="wordmark-mark">.</span></span>
+          <div class="wordmark" data-tauri-drag-region aria-label="${product} ${tx('PAR NUXSDEV')}">
+            <span class="wordmark-name" data-tauri-drag-region>${product}<span class="wordmark-mark">.</span></span>
             <span class="wordmark-by" data-tauri-drag-region>${tx('PAR NUXSDEV')}</span>
           </div>
           <nav class="rail-nav" role="tablist" aria-orientation="vertical" aria-label="${tx('Primary views')}">
