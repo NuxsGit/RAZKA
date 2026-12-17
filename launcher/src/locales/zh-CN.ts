@@ -1,5 +1,10 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "RDNA 4 detected. FSR and direct uploads depend on runtime and driver support.": "检测到 RDNA 4。FSR 和直接上传取决于运行时及驱动程序支持。",
+  "ReBAR status is not detected by the launcher. Verify it in BIOS and Adrenalin.": "启动器无法检测 ReBAR 状态，请在 BIOS 和 Adrenalin 中检查。",
+  "Not verified": "未验证",
+  "Enable Above 4G Decoding and Resizable BAR in your BIOS, then check Smart Access Memory in AMD Adrenalin. RAZKA cannot enable or verify it for you.": "在 BIOS 中启用 Above 4G Decoding 和 Resizable BAR，然后在 AMD Adrenalin 中检查 Smart Access Memory。RAZKA 无法代为启用或验证。",
+  "On RDNA 4, supported GPU upload heaps are used automatically for direct uploads; unsupported hardware falls back to staged copies. Check the Console for GPU upload heap policy.": "RDNA 4 支持 GPU upload heap 时自动使用直接上传，否则使用暂存复制。请在控制台查看 GPU upload heap 策略。",
   // Fallback copy for the optional external catalogue.
   "Search mods": "Search mods",
   "PortWatch mod library": "PortWatch mod library",

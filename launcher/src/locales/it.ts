@@ -1,4 +1,9 @@
 export default {
+  "RDNA 4 detected. FSR and direct uploads depend on runtime and driver support.": "RDNA 4 rilevata. FSR e trasferimenti diretti dipendono dal runtime e dal driver.",
+  "ReBAR status is not detected by the launcher. Verify it in BIOS and Adrenalin.": "Il launcher non rileva lo stato ReBAR. Verificalo nel BIOS e in Adrenalin.",
+  "Not verified": "Non verificato",
+  "Enable Above 4G Decoding and Resizable BAR in your BIOS, then check Smart Access Memory in AMD Adrenalin. RAZKA cannot enable or verify it for you.": "Abilita Above 4G Decoding e Resizable BAR nel BIOS, poi verifica Smart Access Memory in AMD Adrenalin. RAZKA non può attivarlo né verificarlo per te.",
+  "On RDNA 4, supported GPU upload heaps are used automatically for direct uploads; unsupported hardware falls back to staged copies. Check the Console for GPU upload heap policy.": "Su RDNA 4 gli heap GPU upload supportati sono usati automaticamente per i trasferimenti diretti, altrimenti si usano copie intermedie. Controlla la politica nella console.",
   // Fallback copy for the optional external catalogue.
   "Search mods": "Search mods",
   "PortWatch mod library": "PortWatch mod library",

@@ -81,6 +81,15 @@ test('Radeon recovery offers AMD FSR Auto without a foreign-runtime action', () 
   assert.doesNotMatch(html, /use-xess-fallback/)
 })
 
+test('SAM guidance does not claim BIOS status or fake higher frame generation', () => {
+  const html = renderRadeonCenter(radeonModel())
+  assert.match(html, /SAM \/ ReBAR · Not verified/)
+  assert.match(html, /Enable Above 4G Decoding and Resizable BAR/)
+  assert.match(html, /RAZKA cannot enable or verify it for you/)
+  assert.match(html, /supported GPU upload heaps are used automatically/)
+  assert.doesNotMatch(html, /ReBAR · Compatible/)
+})
+
 test('a legacy 8x INI request is shown and timed at the real 2x cap on Radeon', () => {
   assert.equal(selectedFgGenerator({ frame_generator: 'xess' }), 'fsr')
   assert.equal(selectedFgGenerator({ frame_generator: 'fsr' }), 'fsr')
