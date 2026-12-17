@@ -1,6 +1,11 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "RDNA 4 detected. FSR and direct uploads depend on runtime and driver support.": "RDNA 4 détecté. FSR et les transferts directs dépendent du runtime et du pilote.",
+  "ReBAR status is not detected by the launcher. Verify it in BIOS and Adrenalin.": "Le lanceur ne détecte pas l’état de ReBAR. Vérifiez-le dans le BIOS et Adrenalin.",
+  "Not verified": "Non vérifié",
+  "Enable Above 4G Decoding and Resizable BAR in your BIOS, then check Smart Access Memory in AMD Adrenalin. RAZKA cannot enable or verify it for you.": "Activez Above 4G Decoding et Resizable BAR dans le BIOS, puis vérifiez Smart Access Memory dans AMD Adrenalin. RAZKA ne peut ni l’activer ni le vérifier à votre place.",
+  "On RDNA 4, supported GPU upload heaps are used automatically for direct uploads; unsupported hardware falls back to staged copies. Check the Console for GPU upload heap policy.": "Sur RDNA 4, les GPU upload heaps pris en charge sont utilisés automatiquement pour les transferts directs ; sinon, les copies intermédiaires restent actives. Consultez la console pour la politique GPU upload heap.",
   "Search mods": "Rechercher un mod",
   "Loading…": "Chargement…",
   "PortWatch mod library": "Bibliothèque de mods PortWatch",

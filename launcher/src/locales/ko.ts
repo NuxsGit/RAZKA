@@ -1,6 +1,11 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "RDNA 4 detected. FSR and direct uploads depend on runtime and driver support.": "RDNA 4가 감지되었습니다. FSR과 직접 업로드는 런타임 및 드라이버 지원에 따라 달라집니다.",
+  "ReBAR status is not detected by the launcher. Verify it in BIOS and Adrenalin.": "런처는 ReBAR 상태를 감지하지 못합니다. BIOS와 Adrenalin에서 확인하세요.",
+  "Not verified": "확인되지 않음",
+  "Enable Above 4G Decoding and Resizable BAR in your BIOS, then check Smart Access Memory in AMD Adrenalin. RAZKA cannot enable or verify it for you.": "BIOS에서 Above 4G Decoding과 Resizable BAR를 켜고 AMD Adrenalin에서 Smart Access Memory를 확인하세요. RAZKA가 대신 켜거나 확인할 수 없습니다.",
+  "On RDNA 4, supported GPU upload heaps are used automatically for direct uploads; unsupported hardware falls back to staged copies. Check the Console for GPU upload heap policy.": "RDNA 4에서 지원되는 GPU 업로드 힙은 직접 업로드에 자동으로 사용되며, 지원되지 않으면 중간 복사를 사용합니다. 콘솔에서 정책을 확인하세요.",
   // Fallback copy for the optional external catalogue.
   "Search mods": "Search mods",
   "PortWatch mod library": "PortWatch mod library",

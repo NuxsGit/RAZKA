@@ -1,5 +1,10 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "RDNA 4 detected. FSR and direct uploads depend on runtime and driver support.": "Обнаружена RDNA 4. FSR и прямая загрузка зависят от среды выполнения и драйвера.",
+  "ReBAR status is not detected by the launcher. Verify it in BIOS and Adrenalin.": "Лаунчер не определяет состояние ReBAR. Проверьте его в BIOS и Adrenalin.",
+  "Not verified": "Не проверено",
+  "Enable Above 4G Decoding and Resizable BAR in your BIOS, then check Smart Access Memory in AMD Adrenalin. RAZKA cannot enable or verify it for you.": "Включите Above 4G Decoding и Resizable BAR в BIOS, затем проверьте Smart Access Memory в AMD Adrenalin. RAZKA не может включить или проверить это за вас.",
+  "On RDNA 4, supported GPU upload heaps are used automatically for direct uploads; unsupported hardware falls back to staged copies. Check the Console for GPU upload heap policy.": "На RDNA 4 поддерживаемые GPU upload heaps автоматически используются для прямой загрузки; иначе применяются промежуточные копии. Проверьте политику в консоли.",
   // Fallback copy for the optional external catalogue.
   "Search mods": "Search mods",
   "PortWatch mod library": "PortWatch mod library",

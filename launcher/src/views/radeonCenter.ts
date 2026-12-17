@@ -65,7 +65,7 @@ export function renderRadeonCenter(model: RadeonCenterModel): string {
           <span class="card-kicker">${tx('Radeon Control Center')}</span>
           <h2>${esc(model.hardware?.gpu ?? t('AMD Radeon GPU'))}</h2>
           <p>${profile.isRdna4
-            ? tx('Native RDNA 4 path: FSR 4 ML, WMMA matrix acceleration and FP16 / FP8 shader paths.')
+            ? tx('RDNA 4 detected. FSR and direct uploads depend on runtime and driver support.')
             : profile.architecture === 'rdna3'
               ? tx('RDNA 3 path: FSR 3.1 FP16 / DP4a upscaling, asynchronous compute and Resizable BAR uploads.')
               : tx('FidelityFX and DirectX 12 controls with explicit hardware fallbacks.')}</p>
@@ -74,7 +74,7 @@ export function renderRadeonCenter(model: RadeonCenterModel): string {
           <span class="tech-badge crimson">${arch}</span>
           ${profile.chip ? `<span class="tech-badge">${profile.chip === 'navi48' ? 'NAVI 48' : 'NAVI 44'}</span>` : ''}
           <span class="tech-badge mono">VRAM ${totalGb}</span>
-          <span class="tech-badge" title="${tx('Hardware capability only. Verify Above 4G Decoding and ReBAR in BIOS / Adrenalin.')}">${profile.rebarUpload ? 'ReBAR · ' + tx('Compatible') : 'ReBAR · N/D'}</span>
+          <span class="tech-badge" title="${tx('ReBAR status is not detected by the launcher. Verify it in BIOS and Adrenalin.')}">SAM / ReBAR · ${tx('Not verified')}</span>
         </div>
       </section>
 
@@ -104,6 +104,12 @@ export function renderRadeonCenter(model: RadeonCenterModel): string {
             <div class="range-labels"><span>0.0</span><span>RCAS / CAS</span><span>1.0</span></div>
           </div>
         </div>
+      </section>
+
+      <section class="bento-card radeon-driver-card">
+        <div class="bento-head"><div><span class="card-kicker">${tx('BIOS + driver')}</span><h3>Smart Access Memory / ReBAR</h3></div></div>
+        <p class="driver-honesty">${icons.info}<span>${tx('Enable Above 4G Decoding and Resizable BAR in your BIOS, then check Smart Access Memory in AMD Adrenalin. RAZKA cannot enable or verify it for you.')}</span></p>
+        <p>${tx('On RDNA 4, supported GPU upload heaps are used automatically for direct uploads; unsupported hardware falls back to staged copies. Check the Console for GPU upload heap policy.')}</p>
       </section>
 
       <section class="bento-card radeon-driver-card">
