@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ RAZKA — AMD Radeon
+# RAZKA — AMD Radeon
 
 **Experimental AMD Radeon (RDNA 2 / RDNA 3 / RDNA 4) Fork of [VODKA](https://github.com/skuza-oss/vodka)**
 
