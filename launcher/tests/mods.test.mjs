@@ -113,7 +113,7 @@ test('community library is opt-in and escapes untrusted catalogue metadata', () 
   assert.doesNotMatch(clean, /data-action="mods-release"/)
   const item = { name: '<img onerror=bad>', repo: 'owner/repo', category: '<b>', description: '<script>bad()</script>', licence: 'MIT', stars: 5 }
   const html = renderMods(fixture(), '', false, false, { loading: false, error: false, items: [item] })
-  assert.doesNotMatch(html, /<img|<script>|<b>/)
+  assert.doesNotMatch(html, /<img|<script>|<b>/i)
   assert.match(html, /&lt;img onerror=bad&gt;/)
   assert.match(html, /data-repo="owner\/repo"/)
   assert.match(html, /data-action="mods-release"/)
