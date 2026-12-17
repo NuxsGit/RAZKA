@@ -759,9 +759,7 @@ pub(crate) fn guard_enabled() -> bool {
 /// The mesh guard is experimental and must be requested explicitly.
 pub(crate) fn mesh_guard_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("LARP_GUARD_MESH_INDIRECT").is_ok_and(|s| s.trim() == "1")
-    })
+    *ON.get_or_init(|| std::env::var("LARP_GUARD_MESH_INDIRECT").is_ok_and(|s| s.trim() == "1"))
 }
 
 /// Copy mesh arguments into scratch and bound them on the GPU, without

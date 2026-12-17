@@ -2750,8 +2750,14 @@ mod tests {
         assert_eq!(worker_limits(32, Some(128), Some(12), true, true), (8, 8));
         assert_eq!(worker_limits(32, Some(128), Some(8), true, true), (8, 8));
         assert_eq!(worker_limits(32, Some(128), Some(3), true, true), (3, 3));
-        assert_eq!(worker_limits(32, Some(128), Some(12), false, true), (12, 12));
-        assert_eq!(worker_limits(32, Some(128), Some(12), true, false), (12, 12));
+        assert_eq!(
+            worker_limits(32, Some(128), Some(12), false, true),
+            (12, 12)
+        );
+        assert_eq!(
+            worker_limits(32, Some(128), Some(12), true, false),
+            (12, 12)
+        );
     }
 
     #[test]
