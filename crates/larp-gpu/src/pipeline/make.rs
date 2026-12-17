@@ -2366,7 +2366,11 @@ fn worker_count() -> (usize, usize) {
     let hard_cap = std::env::var("RAZKA_AMD_WORKER_CAP").is_ok_and(|v| v.trim() == "1");
     let limits = worker_limits(logical, ram_gib, asked, amd, hard_cap);
     if amd && hard_cap && asked.is_some_and(|n| n > 8) {
-        tracing::warn!(requested = ?asked, limit = 8, "host pipeline workers: AMD safety cap applied");
+        tracing::warn!(
+            requested = ?asked,
+            limit = 8,
+            "host pipeline workers: AMD safety cap applied"
+        );
     }
     let avail_phys = memory_status().map(|m| m.ull_avail_phys);
     let (steady, while_held) = if asked.is_some() {

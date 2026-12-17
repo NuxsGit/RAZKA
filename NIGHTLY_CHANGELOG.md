@@ -87,6 +87,7 @@ Statut initial : `[DÉJÀ PRÉSENT]` = comportement précis identifié dans le c
 - `npm test` dans `launcher/` : 88/88 réussis ; `npm run build` : TypeScript et Vite réussis.
 - `bash linux/tests/launcher.sh` : réussi ; tests de wrappers avec outils simulés, **pas** une compilation ou un rendu réel.
 - `cargo test --locked --offline -p larp-shader` et `cargo test --locked --offline -p larp-gpu amd_pipeline_exceptions_are_narrow_and_overridable` : impossibles, `cargo` absent du PATH.
+- PR #30, run Windows 49934577663 : échec à `cargo fmt` avant compilation ; correction de mise en forme soumise, nouvelle CI nécessaire.
 - `bash linux/build.sh --check-deps` : échec, `rustup` absent. Aucun build runtime Windows/Linux et aucun test GPU réel réalisés pendant cet audit.
 
 ## Tests matériels RX 9060 XT à effectuer
