@@ -22,7 +22,7 @@ import {
   renderConsoleView,
 } from './views/console'
 import './radeon.css'
-import { renderMods, type ModChange, type ModList } from './mods'
+import { renderMods, type CatalogMod, type ModCatalog, type ModChange, type ModList } from './mods'
 import { ShaderStats } from './shaderStats'
 import { legacyMigrationDialogOpen, openLegacyMigrationDialog } from './legacyMigration'
 import './mods.css'
@@ -285,6 +285,20 @@ function larpRootDir(): string {
 let mods: ModList | undefined
 let modsBusy = false
 let modsRequest = 0
+let modCatalog: ModCatalog = { loading: false, error: false }
+
+async function refreshModCatalog(): Promise<void> {
+  if (modCatalog.loading) return
+  modCatalog = { ...modCatalog, loading: true, error: false }
+  if (tab === 'Mods') renderPane()
+  try {
+    const items = await invoke<CatalogMod[]>('mod_catalog')
+    modCatalog = { items, loading: false, error: false }
+  } catch {
+    modCatalog = { ...modCatalog, loading: false, error: true }
+  }
+  if (tab === 'Mods') renderPane()
+}
 
 function modsLocked(): boolean {
   return modsBusy || isBusyProcess() || stopping || runtimeBusy || updateInstalling
@@ -2051,14 +2065,14 @@ function drawSettingsTabContent(): void {
       <div class="flat-rows">
         <div class="setting-row">
           <div class="setting-info">
-            <span class="setting-label">${tx('RAZKA version')}</span>
+            <span class="setting-label">${boot.azkar ? 'AZKAR' : tx('RAZKA version')}</span>
             <p class="setting-desc"><bdi dir="ltr">v${esc(boot.appVersion)}</bdi></p>
           </div>
-          <div class="setting-control-cell">
+          ${boot.azkar ? '' : `<div class="setting-control-cell">
             <button type="button" class="btn sm" data-action="previous-versions">
               ${icons.revert}<span>${tx('Previous versions')}</span>
             </button>
-          </div>
+          </div>`}
         </div>
         ${gameTabLaunchFields.map(renderFieldByKey).join('')}
       </div>
@@ -2614,7 +2628,7 @@ function renderPane(): void {
       drawSettingsTabContent()
       break
     case 'Mods':
-      replaceContent(pane, renderMods(mods, config.paths.modsDir, config.launch.disableNativeMods, modsLocked()))
+      replaceContent(pane, renderMods(mods, config.paths.modsDir, config.launch.disableNativeMods, modsLocked(), modCatalog))
       break
     case 'Runtimes':
       replaceContent(pane, renderRuntimes())
@@ -3437,6 +3451,12 @@ function selectTab(next: Tab, focus = false): void {
 
 async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {
   switch (name) {
+    case 'mods-catalog':
+      await refreshModCatalog()
+      break
+    case 'mods-release':
+      await invoke('open_mod_releases', { repo: triggerBtn?.dataset.repo ?? '' })
+      break
     case 'mods-refresh':
       await refreshMods()
       break
@@ -3713,7 +3733,8 @@ function drawUpdateUi(): void {
   const version = boot?.appVersion || '0.2.0'
   const railBtn = el<HTMLButtonElement>('rail-update-btn')
   if (railBtn) {
-    railBtn.disabled = updateChecking || updateInstalling
+    railBtn.hidden = Boolean(boot?.azkar)
+    railBtn.disabled = Boolean(boot?.azkar) || updateChecking || updateInstalling
     railBtn.classList.toggle('has-update', Boolean(updateInfo?.updateAvailable))
     if (updateInstalling) {
       railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">${tx('Updating…')}</span>`
@@ -3778,7 +3799,7 @@ function drawUpdateUi(): void {
 }
 
 async function checkForUpdates(manual: boolean): Promise<void> {
-  if (updateChecking || updateInstalling) return
+  if (boot?.azkar || updateChecking || updateInstalling) return
   if (manual && updateInfo?.updateAvailable && updateDismissed) {
     updateDismissed = false
     drawUpdateUi()
@@ -3805,7 +3826,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
 // Fetch only on request. Keep the selected tag local to this dialog, separate
 // from the latest-version banner and any in-flight startup update check.
 async function showPreviousVersions(): Promise<void> {
-  if (updateInstalling || modsBusy || setupBusy || document.querySelector('dialog.version-picker')) return
+  if (boot?.azkar || updateInstalling || modsBusy || setupBusy || document.querySelector('dialog.version-picker')) return
   const dialog = document.createElement('dialog')
   dialog.className = 'version-picker'
   dialog.setAttribute('aria-labelledby', 'version-title')
@@ -4113,6 +4134,11 @@ function wireEvents(): void {
     if (target.dataset.path === 'cacheDir') {
       // Invalidate older checks as soon as typing resumes, before the next blur.
       cacheEdit = { value: target.value }
+    } else if (target.id === 'mod-catalog-search') {
+      const query = target.value.trim().toLocaleLowerCase()
+      for (const item of document.querySelectorAll<HTMLElement>('.mod-catalog-item')) {
+        item.hidden = !item.textContent?.toLocaleLowerCase().includes(query)
+      }
     } else if (target.id === 'log-search') {
       logSearch = target.value
       appendConsoleLines(logLines, true)
@@ -4377,7 +4403,7 @@ async function syncWindowMaxState(): Promise<void> {
 }
 
 function mountShell(): void {
-  app.innerHTML = renderShell(tab)
+  app.innerHTML = renderShell(tab, boot.azkar)
 }
 
 const RADIOMETER_GROUPS: Record<string, string> = {

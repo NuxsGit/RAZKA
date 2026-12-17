@@ -102,6 +102,7 @@ export interface Definition {
 
 export interface Bootstrap {
   appVersion: string
+  azkar: boolean
   systemLanguage: string | null
   config: Config
   configPath: string

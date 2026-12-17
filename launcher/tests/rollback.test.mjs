@@ -22,7 +22,7 @@ function fixture() {
   const requests = [], notices = []
   const regions = Array.from({ length: 5 }, () => ({ inert: false }))
   const state = {
-    modsBusy: false, setupBusy: null, updateRevision: 0, capturingBind: null, regions,
+    boot: { azkar: false }, modsBusy: false, setupBusy: null, updateRevision: 0, capturingBind: null, regions,
     pathFields: [], cacheEdit: undefined, el: () => null,
     starting: false, process: undefined, runtimeBusy: false, updateInstalling: false, updateChecking: false,
     config: { paths: { larpExe: core } }, notices, requests, icons: { chevron: '' },
@@ -220,4 +220,14 @@ test('rollback drains nested writes and ignores late path validation and stale p
   await choosing
   assert.equal(s.requests.length, 2)
   assert.equal(s.config.paths.larpExe, core)
+})
+
+
+test('AZKAR does not check or offer stable versions', async () => {
+  const s = fixture()
+  s.boot.azkar = true
+  await s.showPreviousVersions()
+  await s.checkForUpdates(false)
+  assert.equal(s.requests.length, 0)
+  assert.equal(s.dialog, undefined)
 })

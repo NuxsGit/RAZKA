@@ -1,5 +1,15 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  // Fallback copy for the optional external catalogue.
+  "Search mods": "Search mods",
+  "PortWatch mod library": "PortWatch mod library",
+  "Community catalogue. Downloads open on GitHub; review each mod before installing.": "Community catalogue. Downloads open on GitHub; review each mod before installing.",
+  "Loading…": "Loading…",
+  "Refresh library": "Refresh library",
+  "Load library": "Load library",
+  "Could not load the mod library. Try again later.": "Could not load the mod library. Try again later.",
+  "{0} projects · compatibility is not guaranteed.": "{0} projects · compatibility is not guaranteed.",
+  "View downloads": "View downloads",
   "Turn on Frame Generation above to choose Auto or FSR.": "开启上方的帧生成以选择“自动”或 FSR。",
   "FSR FG produces 1 interpolated frame (2×). Legacy higher requests are capped at 2×.": "FSR FG produces 1 interpolated frame (2×). Higher backend targets are shown but never faked.",
   "Choose Auto or FSR to adjust this.": "请选择 FSR 或 Auto 以调整此项。",

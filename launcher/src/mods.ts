@@ -16,6 +16,11 @@ export interface ModList {
   vise: Vise | null
 }
 
+export interface CatalogMod {
+  name: string; repo: string; category: string; description: string; licence: string; stars: number
+}
+export interface ModCatalog { items?: CatalogMod[]; loading: boolean; error: boolean }
+
 // Each card is bound to the exact file shown. A rescan or reordering never
 // retargets a click to another file at the same position.
 export type ModChange =
@@ -28,7 +33,7 @@ function formatSize(bytes?: number): string {
   return bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
-export function renderMods(list: ModList | undefined, extra: string, nativeOff: boolean, busy: boolean) {
+export function renderMods(list: ModList | undefined, extra: string, nativeOff: boolean, busy: boolean, catalog: ModCatalog = { loading: false, error: false }) {
   const refresh = `<button class="btn sm" id="mods-refresh" data-action="mods-refresh">${icons.refresh}${esc(t('Refresh'))}</button>`
   if (!list) return `<div class="mods-page"><div class="mod-head">${refresh}</div><div class="mods-loading bento-card"><span class="dot live"></span>…</div></div>`
 
@@ -103,6 +108,16 @@ export function renderMods(list: ModList | undefined, extra: string, nativeOff: 
         <button type="button" class="btn sm" id="mods-import" data-action="mods-import"${busy ? ' disabled' : ''}>${icons.download}${esc(t('Browse'))}</button>
       </div>
       ${busy ? `<p class="callout" role="status">${esc(t('Stop the current operation before changing mods.'))}</p>` : ''}
+    </section>
+    <section class="mod-catalog bento-card">
+      <div class="mod-catalog-head">
+        <div><h3>${esc(t('PortWatch mod library'))}</h3><p class="setting-desc">${esc(t('Community catalogue. Downloads open on GitHub; review each mod before installing.'))}</p></div>
+        <button type="button" class="btn sm" data-action="mods-catalog"${catalog.loading ? ' disabled' : ''}>${esc(t(catalog.loading ? 'Loading…' : catalog.items ? 'Refresh library' : 'Load library'))}</button>
+      </div>
+      ${catalog.error ? `<p class="callout" role="status">${esc(t('Could not load the mod library. Try again later.'))}</p>` : ''}
+      ${catalog.items ? `<input id="mod-catalog-search" type="search" aria-label="${esc(t('Search mods'))}" placeholder="${esc(t('Search mods'))}"><p class="setting-desc">${esc(t('{0} projects · compatibility is not guaranteed.', catalog.items.length))}</p><div class="mod-catalog-list">${catalog.items.map(item => `
+        <article class="mod-catalog-item"><div><strong>${esc(item.name)}</strong><small>${esc(item.repo)} · ${esc(item.category)} · ★ ${item.stars}</small><p>${esc(item.description)}</p><small>${esc(item.licence)}</small></div>
+        <button type="button" class="btn sm" data-action="mods-release" data-repo="${esc(item.repo)}">${esc(t('View downloads'))}</button></article>`).join('')}</div>` : ''}
     </section>
     <div class="mod-head mods-toolbar">${refresh}</div>
     ${list.warnings.length ? `<details class="mod-warning bento-card"><summary>${esc(t('Check your mod folders.'))}</summary>${list.warnings.map(warning => `<bdi class="mod-path">${esc(warning)}</bdi>`).join('')}</details>` : ''}

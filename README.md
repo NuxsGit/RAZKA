@@ -63,6 +63,11 @@ RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineerin
 - **Language:** New installations follow the Windows display language. Choose **Settings → Game & Paths → Launcher Language** to switch languages or return to **System Default** (the game manages its own text and subtitle language separately).
 - **Controllers & DualSense:** With multiple controllers connected, **Auto** checks for duplicate input from remapping software (which can add ~16 ms delay on PlayStation buttons/triggers). If a PlayStation controller does not respond, install **SDL3** under **Runtimes** and select **SDL** under **Settings → Controls → DualSense Controller → PlayStation input**, then restart. Set `LARP_HIDE_PAD_CURSOR=1` if the mouse cursor remains visible while using a controller.
 
+### Release downloads and security
+
+- **Public download counts:** run `node scripts/release-stats.mjs` (Node.js 20+) to read GitHub's release-asset counts, separated by stable/prerelease and installer/portable. This does not add tracking to the launcher or collect personal data. Counts include repeated downloads and both ZIP aliases, omit deleted releases and Actions artifacts, and do not measure unique users or installations. GitHub may rate-limit unauthenticated requests.
+- **VirusTotal:** the [provided analysis](https://www.virustotal.com/gui/file-analysis/NjNiM2RmNDRkYWQ2NmQxMmU1M2Y0MDc2MWQ4YTUxYWE6MTc5NzUzODExMQ==) is for SHA-256 `02900424510b21d9b957e2be32d8d8bffc9261510bec7d2e60a678bf91ab2158`, matching GitHub's digest for `RAZKA-v0.26.10-Setup.exe`. At the time inspected the page showed one suspicious detection and an ongoing analysis; results may change. This is a report for **that exact file**, not certification of other releases or a guarantee of safety. Compare the SHA-256 of the file you downloaded with the release's `SHA256SUMS.txt` and review the current report before running it. No file is uploaded automatically.
+
 ### GUI Launcher
 
 1. Keep the launcher executable beside the runtime executable.

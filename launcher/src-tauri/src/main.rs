@@ -6,6 +6,7 @@ mod cpu;
 mod hardware;
 mod legacy_migration;
 mod mods;
+mod mod_catalog;
 mod pcsetup;
 mod process;
 mod runtimes;
@@ -28,6 +29,7 @@ use tauri::{AppHandle, Manager, State, WindowEvent, async_runtime};
 #[derive(Clone)]
 struct Launcher {
     base: PathBuf,
+    azkar: bool,
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<bool>>,
     runner: process::Runner,
@@ -43,6 +45,7 @@ fn reply<T>(result: Result<T>) -> Reply<T> {
 #[serde(rename_all = "camelCase")]
 struct Bootstrap {
     app_version: String,
+    azkar: bool,
     system_language: Option<String>,
     config: Config,
     config_path: PathBuf,
@@ -54,12 +57,18 @@ struct Bootstrap {
 
 #[tauri::command]
 fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
-    let (config, notice) = match Config::load(&state.base) {
+    let (mut config, notice) = match Config::load(&state.base) {
         Ok(config) => (config, None),
         Err(error) => (Config::initial(&state.base), Some(format!("{error:#}"))),
     };
+    apply_azkar_defaults(
+        &mut config,
+        &state.base,
+        state.azkar && (notice.is_some() || !state.base.join("launcher-config.json").exists()),
+    );
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
+        azkar: state.azkar,
         system_language: config::system_language(),
         config,
         config_path: state.base.join("launcher-config.json"),
@@ -68,6 +77,27 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
         definitions: settings::definitions(),
         notice,
     }
+}
+
+fn apply_azkar_defaults(config: &mut Config, base: &Path, fresh: bool) {
+    if fresh {
+        config.paths.data_dir = base.join("data");
+        config.paths.cache_dir = base.join("cache");
+    }
+}
+
+#[test]
+fn azkar_defaults_are_local_and_existing_paths_are_preserved() {
+    let base = Path::new("azkar-fixture");
+    let mut config = Config::default();
+    config.paths.data_dir = PathBuf::from("existing-data");
+    config.paths.cache_dir = PathBuf::from("existing-cache");
+    apply_azkar_defaults(&mut config, base, false);
+    assert_eq!(config.paths.data_dir, PathBuf::from("existing-data"));
+    assert_eq!(config.paths.cache_dir, PathBuf::from("existing-cache"));
+    apply_azkar_defaults(&mut config, base, true);
+    assert_eq!(config.paths.data_dir, base.join("data"));
+    assert_eq!(config.paths.cache_dir, base.join("cache"));
 }
 
 #[tauri::command]
@@ -261,14 +291,16 @@ async fn import_runtime(
 }
 
 #[tauri::command]
-async fn check_update() -> Reply<updater::UpdateInfo> {
+async fn check_update(state: State<'_, Launcher>) -> Reply<updater::UpdateInfo> {
+    ensure_updates_allowed(state.azkar)?;
     async_runtime::spawn_blocking(|| reply(updater::check()))
         .await
         .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn previous_releases() -> Reply<Vec<updater::UpdateInfo>> {
+async fn previous_releases(state: State<'_, Launcher>) -> Reply<Vec<updater::UpdateInfo>> {
+    ensure_updates_allowed(state.azkar)?;
     async_runtime::spawn_blocking(|| reply(updater::previous_releases()))
         .await
         .map_err(|error| error.to_string())?
@@ -281,6 +313,7 @@ async fn install_update(
     larp_exe: PathBuf,
     version: Option<String>,
 ) -> Reply<updater::UpdateInfo> {
+    ensure_updates_allowed(state.azkar)?;
     let state = state.inner().clone();
     async_runtime::spawn_blocking(move || {
         reply((|| {
@@ -299,6 +332,23 @@ async fn install_update(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn ensure_updates_allowed(azkar: bool) -> Reply<()> {
+    if azkar {
+        Err(
+            "AZKAR is portable and cannot be updated in place. Extract a new build separately."
+                .into(),
+        )
+    } else {
+        Ok(())
+    }
+}
+
+#[test]
+fn azkar_update_commands_are_disabled_without_affecting_stable() {
+    assert!(ensure_updates_allowed(true).is_err());
+    assert!(ensure_updates_allowed(false).is_ok());
 }
 
 /// Community links the launcher may open. Only these fixed URLs are accepted.
@@ -417,6 +467,29 @@ async fn migrate_legacy_install(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn mod_catalog() -> Reply<Vec<mod_catalog::CatalogMod>> {
+    async_runtime::spawn_blocking(|| reply(mod_catalog::fetch()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_mod_releases(repo: String) -> Reply<()> {
+    reply((|| {
+        ensure!(mod_catalog::valid_repo(&repo), "Invalid repository name");
+        let explorer = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .context("The Windows folder could not be located")?
+            .join("explorer.exe");
+        process::command(explorer)
+            .arg(format!("https://github.com/{repo}/releases"))
+            .spawn()
+            .context("Opening mod releases")?;
+        Ok(())
+    })())
 }
 
 #[tauri::command]
@@ -661,6 +734,7 @@ fn main() {
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_owned))
                 .filter(|dir| portable_directory(dir));
+            let azkar = portable.as_ref().is_some_and(|dir| azkar_directory(dir));
             let base = if let Some(dir) = portable {
                 dir
             } else if use_legacy_directory(legacy, cfg!(debug_assertions)) {
@@ -678,6 +752,7 @@ fn main() {
             fs::create_dir_all(&webview_data)?;
             app.manage(Launcher {
                 base,
+                azkar,
                 operations: Arc::default(),
                 settings_io: Arc::default(),
                 runner: process::Runner::default(),
@@ -771,6 +846,8 @@ fn main() {
             toggle_vise,
             toggle_vise_item,
             open_link,
+            mod_catalog,
+            open_mod_releases,
             open_radeon_software,
             pc_checks,
             pc_fix,
@@ -870,8 +947,13 @@ fn legacy_config_dir_is_adopted_once_without_overwriting_razka_settings() {
     assert!(!current.join("other").exists());
 }
 
+fn azkar_directory(dir: &Path) -> bool {
+    dir.join("azkar-portable.txt").is_file()
+}
+
 fn portable_directory(dir: &Path) -> bool {
-    dir.join("launcher-config.json").is_file()
+    azkar_directory(dir)
+        || dir.join("launcher-config.json").is_file()
         || dir.join("vodka-portable.txt").is_file()
         || dir.join("razka-portable.txt").is_file()
 }
@@ -881,6 +963,11 @@ fn portable_mode_accepts_a_marker_or_an_existing_configuration() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     assert!(!portable_directory(dir));
+    fs::write(dir.join("azkar-portable.txt"), b"").unwrap();
+    assert!(azkar_directory(dir));
+    assert!(portable_directory(dir));
+    fs::remove_file(dir.join("azkar-portable.txt")).unwrap();
+    assert!(!azkar_directory(dir));
     let marker = dir.join("vodka-portable.txt");
     fs::write(&marker, b"").unwrap();
     assert!(portable_directory(dir));

@@ -47,7 +47,7 @@ function Assert-PackageFailure([string]$Pattern) {
 try {
     [void][IO.Directory]::CreateDirectory((Split-Path -Parent $packager))
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\build-release.ps1') -Destination $packager
-    foreach ($file in @('LICENSE', 'README.md', 'scripts/get-runtimes.ps1', 'crates/larp-ultrawide/CREDITS.txt',
+    foreach ($file in @('LICENSE', 'README.md', 'AZKAR.md', 'scripts/get-runtimes.ps1', 'crates/larp-ultrawide/CREDITS.txt',
         'crates/larp-gpu/d3d12ma/LICENSE.txt', 'crates/larp-gpu/d3d12ma/NOTICES.txt')) {
         Set-FixtureFile $file 'fixture'
     }
@@ -186,6 +186,23 @@ try {
     Set-FixtureFile 'target/shader-replace/bbbbbbbbbbbbbbbb.compute.dxil' ('1' * 32)
     Set-FixtureFile "target/shader-replace/$shadow.dxil" ('0' * 32)
     & $packager -TargetDir $target -SkipBuild -SkipInstaller -AllowDirty
+    # AZKAR is isolated from stable artifacts, portable only, and carries its marker.
+    $stableHash = (Get-FileHash -LiteralPath $zip).Hash
+    $stableSums = [IO.File]::ReadAllText((Join-Path $fixture 'dist\SHA256SUMS.txt'))
+    & $packager -TargetDir $target -SkipBuild -Azkar -AllowDirty
+    $azkarZip = Join-Path $fixture 'dist\azkar\azkar-win64.zip'
+    if (-not (Test-Path -LiteralPath $azkarZip)) { throw 'AZKAR ZIP missing.' }
+    if (Test-Path -LiteralPath (Join-Path $fixture 'dist\azkar\RAZKA-Setup.exe')) { throw 'AZKAR must not have an installer.' }
+    if ((Get-FileHash -LiteralPath $zip).Hash -ne $stableHash -or
+        [IO.File]::ReadAllText((Join-Path $fixture 'dist\SHA256SUMS.txt')) -ne $stableSums) {
+        throw 'AZKAR packaging modified stable artifacts.'
+    }
+    $archive = [IO.Compression.ZipFile]::OpenRead($azkarZip)
+    try {
+        if ($null -eq $archive.GetEntry('azkar-portable.txt')) { throw 'AZKAR marker missing.' }
+        if ($null -eq $archive.GetEntry('AZKAR.md')) { throw 'AZKAR documentation missing.' }
+        if ($null -eq $archive.GetEntry('razka-launcher.exe')) { throw 'AZKAR launcher missing.' }
+    } finally { $archive.Dispose() }
     Write-Host 'Release packaging checks passed.'
 } finally {
     if ((Test-Path -LiteralPath $fixture) -and (Resolve-Path -LiteralPath $fixture).ProviderPath -eq $fixture -and

@@ -2299,17 +2299,19 @@ fn hold_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
 }
 
 // AMD's driver compiler can crash with more than eight jobs in flight
-// (larp #208). Keep explicit overrides and the lower memory caps.
+// (larp #208). The opt-in hard cap also applies to explicit overrides.
 fn worker_limits(
     logical: usize,
     ram_gib: Option<u64>,
     asked: Option<usize>,
     amd: bool,
+    hard_cap: bool,
 ) -> (usize, usize) {
+    let cap = if amd { 8 } else { usize::MAX };
     if let Some(n) = asked {
+        let n = if hard_cap { n.min(cap) } else { n };
         return (n, n);
     }
-    let cap = if amd { 8 } else { usize::MAX };
     (
         default_workers_for(logical, ram_gib).min(cap),
         hold_workers_for(logical, ram_gib).min(cap),
@@ -2359,7 +2361,17 @@ fn worker_count() -> (usize, usize) {
         Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
         None => None,
     };
-    let limits = worker_limits(logical, ram_gib, asked, larp_shader::emit::host_is_amd());
+    let amd = larp_shader::emit::host_is_amd();
+    // Opt-in until the hard cap has been compiled and validated on hardware.
+    let hard_cap = std::env::var("RAZKA_AMD_WORKER_CAP").is_ok_and(|v| v.trim() == "1");
+    let limits = worker_limits(logical, ram_gib, asked, amd, hard_cap);
+    if amd && hard_cap && asked.is_some_and(|n| n > 8) {
+        tracing::warn!(
+            requested = ?asked,
+            limit = 8,
+            "host pipeline workers: AMD safety cap applied"
+        );
+    }
     let avail_phys = memory_status().map(|m| m.ull_avail_phys);
     let (steady, while_held) = if asked.is_some() {
         limits
@@ -2732,10 +2744,20 @@ mod tests {
 
     #[test]
     fn amd_pipeline_exceptions_are_narrow_and_overridable() {
-        assert_eq!(worker_limits(32, Some(128), None, true), (8, 8));
-        assert_eq!(worker_limits(32, Some(128), None, false), (24, 24));
-        assert_eq!(worker_limits(32, Some(16), None, true), (4, 4));
-        assert_eq!(worker_limits(32, Some(128), Some(12), true), (12, 12));
+        assert_eq!(worker_limits(32, Some(128), None, true, false), (8, 8));
+        assert_eq!(worker_limits(32, Some(128), None, false, false), (24, 24));
+        assert_eq!(worker_limits(32, Some(16), None, true, false), (4, 4));
+        assert_eq!(worker_limits(32, Some(128), Some(12), true, true), (8, 8));
+        assert_eq!(worker_limits(32, Some(128), Some(8), true, true), (8, 8));
+        assert_eq!(worker_limits(32, Some(128), Some(3), true, true), (3, 3));
+        assert_eq!(
+            worker_limits(32, Some(128), Some(12), false, true),
+            (12, 12)
+        );
+        assert_eq!(
+            worker_limits(32, Some(128), Some(12), true, false),
+            (12, 12)
+        );
     }
 
     #[test]
