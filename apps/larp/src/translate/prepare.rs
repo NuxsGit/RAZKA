@@ -158,13 +158,14 @@ fn check_read(path: &std::path::Path, result: std::io::Result<()>) -> Result<()>
 
 fn scan(
     paths: &[PathBuf],
+    cache: Option<&std::path::Path>,
     mut submit: impl FnMut(Vec<u8>, blake3::Hash) -> Result<()>,
     mut report: impl FnMut(usize, usize),
 ) -> Result<(usize, Duration)> {
     let mut hashing = Duration::ZERO;
     let mut seen = HashSet::new();
     let mut last = Instant::now();
-    for (i, entry) in super::input_files(paths).enumerate() {
+    for (i, entry) in super::input_files(paths, cache).enumerate() {
         let mut tick = |unique| {
             if last.elapsed() >= Duration::from_secs(2) {
                 report(i + 1, unique);
@@ -269,6 +270,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         })?;
         let counts = scan(
             &paths,
+            Some(&cache_dir),
             |bytes, hash| {
                 let used = !drawn.is_empty() && drawn.contains(&hash.to_hex()[..16]);
                 let before = Instant::now();
@@ -402,6 +404,7 @@ mod tests {
             let mut ids = Vec::new();
             let result = scan(
                 std::slice::from_ref(&path),
+                None,
                 |bytes, _| {
                     ids.push(bytes[4]);
                     anyhow::bail!("queue closed")
@@ -434,6 +437,7 @@ mod tests {
         let mut prepared = Vec::new();
         let (n, _) = scan(
             &paths,
+            None,
             |bytes, _| {
                 prepared.push(bytes);
                 Ok(())
@@ -465,6 +469,7 @@ mod tests {
         assert_eq!(
             scan(
                 &paths,
+                None,
                 |bytes, _| {
                     prepared.push(bytes);
                     Ok(())
@@ -484,7 +489,7 @@ mod tests {
 
     #[test]
     fn empty_scan_ends_immediately() {
-        let (count, _) = scan(&[], |_, _| unreachable!(), |_, _| unreachable!()).unwrap();
+        let (count, _) = scan(&[], None, |_, _| unreachable!(), |_, _| unreachable!()).unwrap();
         assert_eq!(count, 0);
     }
 
