@@ -36,6 +36,7 @@ pub mod framegen;
 pub mod framewaits;
 pub mod fsr;
 mod fsrfg;
+mod gpu_profile;
 mod gpuupload;
 pub mod heapfeed;
 mod heaps;

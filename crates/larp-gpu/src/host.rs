@@ -2313,9 +2313,10 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
             vendor = format_args!("{:#06x}", desc.VendorId),
             device = format_args!("{:#06x}", desc.DeviceId),
             vram_mib = desc.DedicatedVideoMemory >> 20,
+            architecture = crate::gpu_profile::classify(desc.VendorId, desc.DeviceId).name(),
             rdna2,
             rdna4,
-            "host device: selected hardware adapter"
+            "host device: selected hardware adapter (architecture is diagnostic only)"
         );
         // The runtime's background work (the driver compiling shaders again
         // on the "D3D Background Thread"s, for minutes after pipelines were
