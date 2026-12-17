@@ -82,6 +82,8 @@ pub struct LaunchOptions {
     pub resolution: String,
     /// FidelityFX provider preference: auto, 3.1 or 4. Passed to the runtime at launch.
     pub fsr_version: String,
+    /// Hardware profile override for systems whose PCI IDs are not recognized.
+    pub gpu_profile: String,
     pub skip_intro: bool,
     pub stream_budget: Option<u64>,
     pub card_budget: Option<u64>,
@@ -119,6 +121,7 @@ impl Default for LaunchOptions {
             console: "series-s".into(),
             resolution: DEFAULT.into(),
             fsr_version: "auto".into(),
+            gpu_profile: "auto".into(),
             skip_intro: true,
             stream_budget: None,
             card_budget: None,
@@ -485,6 +488,10 @@ impl Config {
             "Choose a supported FidelityFX version"
         );
         ensure!(
+            matches!(options.gpu_profile.as_str(), "auto" | "rdna3" | "rdna4"),
+            "Choose Auto, RDNA 3, or RDNA 4 for the GPU profile"
+        );
+        ensure!(
             self.radeon.chill_min <= self.radeon.chill_max
                 && self.radeon.chill_max <= 1000,
             "Radeon Chill frame limits must be between 0 and 1000 FPS"
@@ -757,6 +764,45 @@ mod tests {
         }
         config.launch.prepare_mode = "unsupported".into();
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn gpu_profile_override_defaults_to_auto_and_is_validated() {
+        let mut config: Config = serde_json::from_str(r#"{"launch": {}}"#).unwrap();
+        assert_eq!(config.launch.gpu_profile, "auto");
+        for profile in ["auto", "rdna3", "rdna4"] {
+            config.launch.gpu_profile = profile.into();
+            config.validate().unwrap();
+            let saved = serde_json::to_value(&config).unwrap();
+            let restored: Config = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.launch.gpu_profile, profile);
+        }
+        config.launch.gpu_profile = "not-a-profile".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn dlss_int8_defaults_to_off_and_validates_modes() {
+        let mut config: Config =
+            serde_json::from_str(r#"{"launch": {"dlssPreset": "K"}}"#).unwrap();
+        assert_eq!(config.launch.dlss_int8, "off");
+        for mode in [
+            "off",
+            "auto-precision",
+            "auto-performance",
+            "m-int8",
+            "m-perf",
+            "l-int8",
+            "l-perf",
+        ] {
+            config.launch.dlss_int8 = mode.into();
+            config.validate().unwrap();
+        }
+        config.launch.dlss_int8 = "unsupported".into();
+        assert_eq!(
+            config.validate().unwrap_err().to_string(),
+            "Choose a supported DLSS INT8 mode"
+        );
     }
 
     #[test]

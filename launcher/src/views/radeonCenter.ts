@@ -1,6 +1,6 @@
 import { icons } from '../controls'
 import { t } from '../i18n'
-import type { RadeonProfile } from '../radeon'
+import { radeonProfile, type RadeonProfile } from '../radeon'
 import { resolveFsrSelection } from '../radeonProfiles'
 import { vramReadout } from '../telemetryModel'
 import type { Config, Hardware, RadeonGuide, Values, VideoMemory } from '../types'
@@ -36,6 +36,8 @@ function guideSwitch(key: keyof RadeonGuide, label: string, checked: boolean, de
 }
 
 export function renderRadeonCenter(model: RadeonCenterModel): string {
+  const { config, values, xessVerified } = model
+  const profile = radeonProfile(model.hardware, config.launch.gpuProfile ?? 'auto')
   const { config, values, profile } = model
   const guide = config.radeon
   const fsr = resolveFsrSelection(config.launch.fsrVersion ?? 'auto', profile)
@@ -75,6 +77,12 @@ export function renderRadeonCenter(model: RadeonCenterModel): string {
           ${profile.chip ? `<span class="tech-badge">${profile.chip === 'navi48' ? 'NAVI 48' : 'NAVI 44'}</span>` : ''}
           <span class="tech-badge mono">VRAM ${totalGb}</span>
           <span class="tech-badge" title="${tx('Hardware capability only. Verify Above 4G Decoding and ReBAR in BIOS / Adrenalin.')}">${profile.rebarUpload ? 'ReBAR · ' + tx('Compatible') : 'ReBAR · N/D'}</span>
+          <label class="tech-badge" for="gpu-profile-override">${tx('Hardware')}</label>
+          <select id="gpu-profile-override" class="select-native" data-option="gpuProfile" aria-label="${tx('Hardware')}"${profile.isAmd ? '' : ' disabled'}>
+            <option value="auto"${config.launch.gpuProfile !== 'rdna3' && config.launch.gpuProfile !== 'rdna4' ? ' selected' : ''}>${tx('Auto')}</option>
+            <option value="rdna3"${config.launch.gpuProfile === 'rdna3' ? ' selected' : ''}>RDNA 3</option>
+            <option value="rdna4"${config.launch.gpuProfile === 'rdna4' ? ' selected' : ''}>RDNA 4</option>
+          </select>
         </div>
       </section>
 

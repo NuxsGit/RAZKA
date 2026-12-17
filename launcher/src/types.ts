@@ -39,6 +39,7 @@ export interface LaunchOptions {
   console: string
   resolution: string
   fsrVersion: FsrVersion
+  gpuProfile: 'auto' | 'rdna3' | 'rdna4'
   skipIntro: boolean
   streamBudget: number | null
   cardBudget: number | null

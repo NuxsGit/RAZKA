@@ -2294,15 +2294,26 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
         let amd = desc.VendorId == 0x1002;
-        let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
-        let rdna4 = amd && larp_shader::emit::rdna4_device(desc.DeviceId);
+        let profile_override = std::env::var("LARP_GPU_PROFILE")
+            .unwrap_or_else(|_| "auto".into())
+            .trim()
+            .to_ascii_lowercase();
+        let manual_profile = matches!(profile_override.as_str(), "rdna3" | "rdna4");
+        let rdna2 = amd && !manual_profile && larp_shader::emit::rdna2_device(desc.DeviceId);
+        let generation = larp_shader::emit::gpu_generation(
+            desc.VendorId,
+            desc.DeviceId,
+            &profile_override,
+        );
+        let rdna3 = generation == larp_shader::emit::GpuGeneration::Rdna3;
+        let rdna4 = generation == larp_shader::emit::GpuGeneration::Rdna4;
         // Set these before any worker, heap probe, or translation cache key
         // is made (vodka-rdna 830c64b, 48f5910). The console DXGI shim
         // always reports AMD and is not the host's adapter.
         larp_shader::emit::set_host_amd(amd);
         larp_shader::emit::set_host_rdna2(rdna2);
         larp_shader::emit::set_host_rdna4(rdna4);
-        crate::gpuupload::initialize(&device, rdna4);
+        crate::gpuupload::initialize(&device, rdna3 || rdna4);
         if amd {
             crate::pipeline::set_glass_safe_device(desc.DeviceId);
         }
@@ -2314,7 +2325,9 @@ fn create(usage: HostUse) -> windows::core::Result<Host> {
             device = format_args!("{:#06x}", desc.DeviceId),
             vram_mib = desc.DedicatedVideoMemory >> 20,
             rdna2,
+            rdna3,
             rdna4,
+            profile_override,
             "host device: selected hardware adapter"
         );
         // The runtime's background work (the driver compiling shaders again

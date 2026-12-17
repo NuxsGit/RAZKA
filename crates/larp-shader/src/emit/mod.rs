@@ -731,10 +731,19 @@ fn kills_go_on_default_for(is_amd: bool, rdna2: bool) -> bool {
 /// Whether the PCI device id `device` of an AMD (`0x1002`) adapter is an RDNA 2 card (RX 6000,
 /// discrete), by the ranges Linux's `amdgpu` lists for its chips: Navi 21 (`0x73A0`-`0x73BF`),
 /// Navi 22 (`0x73C0`-`0x73DF`), Navi 23 (`0x73E0`-`0x73FF`) and Navi 24 (`0x7420`-`0x743F`).
-/// RDNA 3 begins at `0x7440` (Navi 31). The RDNA 2 graphics of APUs (Van Gogh, Rembrandt,
+/// Navi 33 starts at `0x7400` (RDNA 3); Navi 24 remains the `0x7420`-`0x743F` RDNA 2 block.
+/// The RDNA 2 graphics of APUs (Van Gogh, Rembrandt,
 /// Raphael, Mendocino) are not counted.
 pub fn rdna2_device(device: u32) -> bool {
     matches!(device, 0x73A0..=0x73FF | 0x7420..=0x743F)
+}
+
+/// Whether an AMD (`0x1002`) PCI device id belongs to the discrete RDNA 3
+/// Navi 3x blocks: Navi 33 (`0x7400`), Navi 31 (`0x7440`) and Navi 32
+/// (`0x7480`). Integrated RDNA 3 APUs are intentionally not inferred from
+/// these discrete-device ranges; their IDs overlap other product families.
+pub fn rdna3_device(device: u32) -> bool {
+    matches!(device, 0x7400..=0x741F | 0x7440..=0x747F | 0x7480..=0x74BF)
 }
 
 /// Whether an AMD (`0x1002`) PCI device id belongs to the RDNA 4 Navi 4x
@@ -744,6 +753,30 @@ pub fn rdna2_device(device: u32) -> bool {
 /// code generation or memory paths.
 pub fn rdna4_device(device: u32) -> bool {
     matches!(device, 0x7550..=0x755F | 0x7590..=0x759F)
+}
+
+/// Discrete AMD GPU family relevant to the FidelityFX and Radeon fast paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuGeneration {
+    Unknown,
+    Rdna3,
+    Rdna4,
+}
+
+/// Classifies an AMD adapter from its PCI vendor/device IDs, allowing an
+/// explicit launcher override for unrecognized board IDs. The override is deliberately
+/// ignored on non-AMD vendors.
+pub fn gpu_generation(vendor: u32, device: u32, override_profile: &str) -> GpuGeneration {
+    if vendor != 0x1002 {
+        return GpuGeneration::Unknown;
+    }
+    match override_profile.trim().to_ascii_lowercase().as_str() {
+        "rdna3" => GpuGeneration::Rdna3,
+        "rdna4" => GpuGeneration::Rdna4,
+        _ if rdna4_device(device) => GpuGeneration::Rdna4,
+        _ if rdna3_device(device) => GpuGeneration::Rdna3,
+        _ => GpuGeneration::Unknown,
+    }
 }
 
 /// The entries of `LARP_KILLS_GO_ON` that were not read (no program hash, no word for every
@@ -1745,7 +1778,7 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
 mod kills_go_on_tests {
     use super::{
         KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device,
-        rdna4_device, read_kills_go_on,
+        rdna3_device, rdna4_device, read_kills_go_on,
     };
 
     const A: u64 = 0xc10e_7d95_d826_6d2a;
@@ -1943,15 +1976,38 @@ mod kills_go_on_tests {
     }
 
     #[test]
+    fn rdna3_cards_are_limited_to_navi_3x_device_blocks() {
+        for rdna3 in [0x7400, 0x741F, 0x7440, 0x747F, 0x7480, 0x74BF] {
+            assert!(rdna3_device(rdna3), "{rdna3:#06x}");
+            assert!(!rdna4_device(rdna3), "{rdna3:#06x}");
+        }
+        for other in [0, 0x164E, 0x73BF, 0x73C0, 0x7420, 0x743F, 0x74C0, 0x754F, 0x7550] {
+            assert!(!rdna3_device(other), "{other:#06x}");
+        }
+    }
+
+    #[test]
     fn rdna4_cards_are_limited_to_navi_4x_device_blocks() {
         for rdna4 in [0x7550, 0x7551, 0x755F, 0x7590, 0x759F] {
             assert!(rdna4_device(rdna4), "{rdna4:#06x}");
             assert!(!rdna2_device(rdna4), "{rdna4:#06x}");
+            assert!(!rdna3_device(rdna4), "{rdna4:#06x}");
         }
         for other in [
             0, 0x164E, 0x73BF, 0x744C, 0x7480, 0x754F, 0x7560, 0x758F, 0x75A0,
         ] {
             assert!(!rdna4_device(other), "{other:#06x}");
         }
+    }
+
+    #[test]
+    fn gpu_profile_override_is_explicit_and_amd_only() {
+        use super::{GpuGeneration, gpu_generation};
+        assert_eq!(gpu_generation(0x1002, 0x744C, "auto"), GpuGeneration::Rdna3);
+        assert_eq!(gpu_generation(0x1002, 0x7550, "auto"), GpuGeneration::Rdna4);
+        assert_eq!(gpu_generation(0x1002, 0x1234, " rdna3 "), GpuGeneration::Rdna3);
+        assert_eq!(gpu_generation(0x1002, 0x1234, "RDNA4"), GpuGeneration::Rdna4);
+        assert_eq!(gpu_generation(0x10DE, 0x1234, "rdna4"), GpuGeneration::Unknown);
+        assert_eq!(gpu_generation(0x1002, 0x1234, "invalid"), GpuGeneration::Unknown);
     }
 }

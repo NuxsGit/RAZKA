@@ -68,6 +68,7 @@ enum VersionRequest {
     Auto,
     Fsr31,
     Fsr4,
+    Fsr41,
 }
 
 fn requested_version() -> VersionRequest {
@@ -78,6 +79,7 @@ fn requested_version() -> VersionRequest {
     {
         Some("3.1") => VersionRequest::Fsr31,
         Some("4") => VersionRequest::Fsr4,
+        Some("4.1") => VersionRequest::Fsr41,
         _ => VersionRequest::Auto,
     }
 }
@@ -97,6 +99,7 @@ fn provider_matches(name: &str, request: VersionRequest) -> bool {
         VersionRequest::Auto => true,
         VersionRequest::Fsr31 => token == "3.1" || token.starts_with("3.1."),
         VersionRequest::Fsr4 => token == "4" || token.starts_with("4."),
+        VersionRequest::Fsr41 => token == "4.1" || token.starts_with("4.1."),
     }
 }
 
@@ -114,17 +117,27 @@ fn select_provider(
             .find(|(_, name)| provider_matches(name, wanted))
             .cloned()
     };
+    let rdna4_provider = || {
+        find(VersionRequest::Fsr41).or_else(|| find(VersionRequest::Fsr4))
+    };
     match request {
         VersionRequest::Auto if rdna4 => {
-            find(VersionRequest::Fsr4).or_else(|| find(VersionRequest::Fsr31))
+            rdna4_provider().or_else(|| find(VersionRequest::Fsr31))
         }
         VersionRequest::Auto | VersionRequest::Fsr31 => find(VersionRequest::Fsr31),
         // FSR 4's WMMA / FP8 path is RDNA 4-only, even if an external driver
-        // provider happens to enumerate a 4.x id on another adapter.
+        // provider happens to enumerate a 4.x id on another adapter. Prefer
+        // the 4.1 ML provider whenever the runtime offers it.
         VersionRequest::Fsr4 if rdna4 => {
-            find(VersionRequest::Fsr4).or_else(|| find(VersionRequest::Fsr31))
+            rdna4_provider().or_else(|| find(VersionRequest::Fsr31))
         }
         VersionRequest::Fsr4 => find(VersionRequest::Fsr31),
+        // An explicit 4.1 request means precisely that version; safely return
+        // to the broadly supported 3.1 provider if 4.1 is absent.
+        VersionRequest::Fsr41 if rdna4 => {
+            find(VersionRequest::Fsr41).or_else(|| find(VersionRequest::Fsr31))
+        }
+        VersionRequest::Fsr41 => find(VersionRequest::Fsr31),
     }
 }
 
@@ -202,13 +215,13 @@ pub fn prepare() -> Result<String, String> {
                     "the FidelityFX runtime does not offer requested FSR 3.1 ({line})"
                 ));
             }
-            if request == VersionRequest::Fsr4
+            if matches!(request, VersionRequest::Fsr4 | VersionRequest::Fsr41)
                 && selected
                     .as_ref()
                     .is_some_and(|(_, name)| provider_matches(name, VersionRequest::Fsr31))
             {
                 tracing::warn!(
-                    "FSR 4 is unavailable on this device or runtime; falling back to FSR 3.1"
+                    "requested FSR 4.x provider is unavailable on this device or runtime; falling back to FSR 3.1"
                 );
             }
             Ok(line)
@@ -698,6 +711,14 @@ mod tests {
         ]
     }
 
+    fn versions_with_fsr41() -> Vec<(u64, String)> {
+        vec![
+            (40, "4.0.2".into()),
+            (41, "FSR 4.1.0 ML".into()),
+            (31, "3.1.4".into()),
+        ]
+    }
+
     #[test]
     fn provider_selection_honours_rdna_auto_explicit_and_fallback_modes() {
         assert_eq!(version_token("FSR 4.0.2"), "4.0.2");
@@ -724,6 +745,19 @@ mod tests {
                 .unwrap()
                 .0,
             40
+        );
+        assert_eq!(
+            select_provider(&versions_with_fsr41(), VersionRequest::Auto, true)
+                .unwrap()
+                .0,
+            41,
+            "RDNA 4 auto prefers the 4.1 ML provider over an earlier 4.0 entry"
+        );
+        assert_eq!(
+            select_provider(&versions_with_fsr41(), VersionRequest::Fsr41, true)
+                .unwrap()
+                .0,
+            41
         );
         // An externally enumerated 4.x provider is never selected off RDNA 4.
         assert_eq!(

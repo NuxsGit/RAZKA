@@ -196,6 +196,9 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DATA_DIR",
     "LARP_FSR_PATH",
     "LARP_FSR_VERSION",
+    "LARP_GPU_PROFILE",
+    "LARP_XESS_PATH",
+    "LARP_STREAMLINE_DIR",
     "LARP_MNK_BINDINGS",
     "LARP_OVERLAY_THEME",
     "LARP_OWNED",
@@ -340,6 +343,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     if matches!(launch.fsr_version.as_str(), "3.1" | "4") {
         child.env("LARP_FSR_VERSION", &launch.fsr_version);
     }
+    child.env("LARP_GPU_PROFILE", &launch.gpu_profile);
     if launch.resolution != DEFAULT {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();
         child.env(resolution.env.unwrap(), &launch.resolution);

@@ -3,10 +3,10 @@
 //!
 //! `LARP_HEAP_DIRECT` and `LARP_OBJECT_DIRECT` each accept `auto` (the
 //! default), `on`/`1` and `off`/`0`. `auto` enables direct writes only on an
-//! AMD RDNA 4 adapter with GPU upload heaps; older GPUs keep the staged-copy
-//! path. `on` retains the explicit opt-in for any adapter whose runtime
-//! reports support. Allocation and mapping failures still fall back at their
-//! call sites.
+//! AMD RDNA 3/4 adapter when the driver reports GPU upload heaps; older GPUs
+//! keep the staged-copy path. `on` retains the explicit opt-in for any adapter
+//! whose runtime reports support. Allocation and mapping failures still fall
+//! back at their call sites.
 
 use std::ffi::OsStr;
 use std::sync::OnceLock;
@@ -36,9 +36,9 @@ impl Policy {
         }
     }
 
-    const fn active(self, supported: bool, rdna4: bool) -> bool {
+    const fn active(self, supported: bool, rdna3_or_4: bool) -> bool {
         match self {
-            Self::Auto => supported && rdna4,
+            Self::Auto => supported && rdna3_or_4,
             Self::On => supported,
             Self::Off => false,
         }
@@ -57,7 +57,7 @@ const WORDS: [&str; 9] = ["auto", "1", "on", "true", "yes", "0", "off", "false",
 
 struct Settings {
     supported: bool,
-    rdna4: bool,
+    rdna3_or_4: bool,
     heap: Policy,
     object: Policy,
 }
@@ -66,7 +66,7 @@ static SETTINGS: OnceLock<Settings> = OnceLock::new();
 
 /// Queries OPTIONS16 once and resolves both direct-write switches before any
 /// host worker or upload resource is made.
-pub(crate) fn initialize(device: &ID3D12Device, rdna4: bool) {
+pub(crate) fn initialize(device: &ID3D12Device, rdna3_or_4: bool) {
     let _ = SETTINGS.get_or_init(|| {
         let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
         // SAFETY: `options` is a plain output structure of exactly the size
@@ -85,11 +85,11 @@ pub(crate) fn initialize(device: &ID3D12Device, rdna4: bool) {
         tracing::info!(
             options16 = query_ok,
             gpu_upload_heap = supported,
-            rdna4,
+            rdna3_or_4,
             heap_policy = heap.name(),
-            heap_direct = heap.active(supported, rdna4),
+            heap_direct = heap.active(supported, rdna3_or_4),
             object_policy = object.name(),
-            object_direct = object.active(supported, rdna4),
+            object_direct = object.active(supported, rdna3_or_4),
             "host memory: GPU upload heap policy"
         );
         if !supported {
@@ -104,7 +104,7 @@ pub(crate) fn initialize(device: &ID3D12Device, rdna4: bool) {
         }
         Settings {
             supported,
-            rdna4,
+            rdna3_or_4,
             heap,
             object,
         }
@@ -118,13 +118,13 @@ pub(crate) fn supported() -> bool {
 pub(crate) fn heap_direct() -> bool {
     SETTINGS
         .get()
-        .is_some_and(|s| s.heap.active(s.supported, s.rdna4))
+        .is_some_and(|s| s.heap.active(s.supported, s.rdna3_or_4))
 }
 
 pub(crate) fn object_direct() -> bool {
     SETTINGS
         .get()
-        .is_some_and(|s| s.object.active(s.supported, s.rdna4))
+        .is_some_and(|s| s.object.active(s.supported, s.rdna3_or_4))
 }
 
 /// Drains this thread's write-combining stores before a command queue can
@@ -154,7 +154,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_requires_both_rdna4_and_gpu_upload_heaps() {
+    fn auto_requires_rdna3_or_newer_and_driver_reported_gpu_upload_heaps() {
         for value in [None, Some(""), Some("auto"), Some(" AUTO ")] {
             let p = policy(value);
             assert_eq!(p, Policy::Auto);
