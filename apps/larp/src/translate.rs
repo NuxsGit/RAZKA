@@ -957,19 +957,108 @@ mod discovery;
 mod prepare;
 pub use prepare::{PrepareMode, prepare_shaders};
 
-fn input_files(paths: &[PathBuf]) -> impl Iterator<Item = walkdir::DirEntry> {
+// Adapted from @fantastic-candy / VODKA f5594ff6 (#3028). Only a cache
+// strictly below an explicit root is excluded; an explicitly named cache
+// remains scannable. Canonicalize roots, not every file in the walk.
+fn input_files<'a>(
+    paths: &'a [PathBuf],
+    cache: Option<&Path>,
+) -> impl Iterator<Item = walkdir::DirEntry> + 'a {
+    let cache = cache.and_then(|dir| dir.canonicalize().ok());
     paths
         .iter()
-        .flat_map(walkdir::WalkDir::new)
+        .flat_map(move |root| {
+            let skip = cache.as_ref().and_then(|cache| nested_output(root, cache));
+            walkdir::WalkDir::new(root)
+                .into_iter()
+                .filter_entry(move |entry| {
+                    entry.depth() == 0
+                        || !entry.file_type().is_dir()
+                        || skip.as_ref().is_none_or(|skip| {
+                            let mut parts = skip.components();
+                            !entry
+                                .path()
+                                .components()
+                                .all(|part| parts.next().is_some_and(|p| same_component(part, p)))
+                                || parts.next().is_some()
+                        })
+                })
+        })
         .filter_map(Result::ok)
         .filter(|entry| {
             entry.file_type().is_file() && entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE)
         })
 }
 
+fn nested_output(root: &Path, resolved_cache: &Path) -> Option<PathBuf> {
+    let canonical = root.canonicalize().ok()?;
+    let mut tail = resolved_cache.components();
+    for part in canonical.components() {
+        if !same_component(part, tail.next()?) {
+            return None;
+        }
+    }
+    let tail = tail.as_path();
+    (!tail.as_os_str().is_empty()).then(|| root.join(tail))
+}
+
+fn same_component(a: std::path::Component<'_>, b: std::path::Component<'_>) -> bool {
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let (a, b) = (a.as_os_str(), b.as_os_str());
+        if a == b || (a.is_ascii() && b.is_ascii()) {
+            return a.eq_ignore_ascii_case(b);
+        }
+        unsafe extern "system" {
+            fn CompareStringOrdinal(
+                a: *const u16,
+                na: i32,
+                b: *const u16,
+                nb: i32,
+                ignore_case: i32,
+            ) -> i32;
+        }
+        let a: Vec<_> = a.encode_wide().collect();
+        let b: Vec<_> = b.encode_wide().collect();
+        // SAFETY: both buffers cover the given number of UTF-16 code units.
+        unsafe {
+            CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1) == 2
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preparation_excludes_only_nested_shader_cache() -> std::io::Result<()> {
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("razka-prep-cache-{}-{nonce}", std::process::id()));
+        let cache = root.join("cache").join("shaders");
+        let sibling = root.join("cache").join("shaders-other");
+        std::fs::create_dir_all(&cache)?;
+        std::fs::create_dir_all(&sibling)?;
+        std::fs::write(root.join("game"), b"game")?;
+        std::fs::write(cache.join("cached"), b"cache")?;
+        std::fs::write(sibling.join("sibling"), b"game")?;
+        let paths = [root.clone()];
+        let mut found: Vec<_> = input_files(&paths, Some(&cache))
+            .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+            .collect();
+        found.sort();
+        assert_eq!(found, ["game", "sibling"]);
+        let explicit = [cache.clone()];
+        assert_eq!(input_files(&explicit, Some(&cache)).count(), 1);
+        assert_eq!(input_files(&paths, None).count(), 3);
+        std::fs::remove_dir_all(root)
+    }
 
     /// Stands in for the host device: counts how many are made.
     struct Device(u32);
