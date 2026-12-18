@@ -28,7 +28,7 @@
 
 ## 🎯 Development Roadmap
 
-RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineering milestones to scale from the current **~50 FPS open-world city Series X baseline** up to **90 FPS native in the city on the Xbox Series X profile** (AMD RDNA 4, Frame Generation OFF):
+RAZKA starts from VODKA's `v0.7.0` codebase and targets the following engineering milestones to scale from the current **~40-50 FPS open-world city Series X baseline** up to **90 FPS native in the city on the Xbox Series X profile** (AMD RDNA 4, Frame Generation OFF):
 
 - [ ] **Zero-Copy ReBAR (`GPU_UPLOAD` Heaps):** Use Direct3D 12 Agility SDK 1.620.2+ `D3D12_HEAP_TYPE_GPU_UPLOAD` when Smart Access Memory (Resizable BAR) is enabled to map dynamic buffers directly into CPU-visible VRAM, eliminating redundant RAM → Staging → VRAM copies.
 - [ ] **Batched `GetWriteWatch` & Async Retirement:** Sort and merge dirty virtual memory ranges per reservation before kernel queries to cut CPU submission overhead in dense city draw-call bursts, and offload expired D3D12 resource cleanup to a fence-driven background worker.
