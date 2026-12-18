@@ -1,0 +1,38 @@
+name: Configure MSVC x64
+description: Configure the Visual Studio x64 developer environment for subsequent steps
+runs:
+  using: composite
+  steps:
+    - name: Initialize MSVC environment
+      shell: powershell
+      run: |
+        $ErrorActionPreference = 'Stop'
+        trap { Write-Output "::error::$($_.Exception.Message)"; throw }
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        if (-not (Test-Path -LiteralPath $vswhere)) { throw 'vswhere.exe not found' }
+        $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'Visual Studio C++ tools not found' }
+        $vcvars = Join-Path ($installation | Select-Object -First 1) 'VC\Auxiliary\Build\vcvarsall.bat'
+        if (-not (Test-Path -LiteralPath $vcvars)) { throw "vcvarsall.bat not found: $vcvars" }
+        $batch = Join-Path $env:RUNNER_TEMP 'razka-msvc-env.cmd'
+        @('@echo off', "call `"$vcvars`" x64", 'if errorlevel 1 exit /b 1', 'echo RAZKA_MSVC_ENV_BEGIN', 'set') |
+          Set-Content -LiteralPath $batch -Encoding ascii
+        try {
+          $output = & cmd.exe /d /c "`"$batch`""
+          if ($LASTEXITCODE -ne 0) { throw "MSVC initialization failed: $($output -join ' ')" }
+          $marker = [array]::IndexOf($output, 'RAZKA_MSVC_ENV_BEGIN')
+          if ($marker -lt 0) { throw 'MSVC environment marker missing' }
+          $lines = $output | Select-Object -Skip ($marker + 1)
+        } finally {
+          Remove-Item -LiteralPath $batch -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($line in $lines) {
+          $separator = $line.IndexOf('=')
+          if ($separator -le 0) { continue }
+          $name = $line.Substring(0, $separator)
+          if ($name -match '^(GITHUB_|RUNNER_|NODE_OPTIONS$)') { continue }
+          $value = $line.Substring($separator + 1)
+          if ([Environment]::GetEnvironmentVariable($name) -cne $value) {
+            "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+        }
