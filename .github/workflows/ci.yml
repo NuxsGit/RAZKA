@@ -48,9 +48,7 @@ jobs:
           shared-key: windows-x86-64-v3
 
       - name: Configure MSVC x64 developer environment
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
-        with:
-          arch: x64
+        uses: ./.github/actions/msvc-x64
 
       - name: Locate dxc.exe in the Windows SDK
         run: |
