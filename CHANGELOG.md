@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.26.11 - Radeon diagnostics and shader preparation
+
+- Added an optional community mod catalogue with GitHub release links and local search; downloads and installation remain manual.
+- Avoid scanning a shader cache nested within a preparation input folder, adapted from VODKA #3028. This is not a full container index.
+- Improved Radeon and frame-pacing diagnostics, Smart Access Memory guidance and the PC setup layout. Added public GitHub release download statistics without launcher tracking.
+- Added an experimental AZKAR portable build workflow and opt-in AMD pipeline-worker and indirect-mesh guards. These experiments have not been validated in game on a physical GPU.
+- FSR frame generation remains capped at 2×; the proposed compute MFG backend is not implemented. FidelityFX 2.4.0 component hashes are unchanged.
+
 ## 0.26.10 - Dashboard layout and centered window
 
 - Better use of dashboard width, clearer controls and an anchored status summary.

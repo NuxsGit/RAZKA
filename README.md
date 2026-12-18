@@ -17,7 +17,7 @@
 ---
 
 > [!WARNING]
-> **Active development — current release: `v0.26.10+`.** RAZKA publishes tagged releases; see [Releases](https://github.com/NuxsGit/RAZKA/releases). Current open-world city baseline sits around **~50 FPS on the Xbox Series X profile**, with AMD-specific engineering focused on reaching **90 FPS native in the city on Series X (1080p, Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
+> **Active development — current release: `v0.26.11+`.** RAZKA publishes tagged releases; see [Releases](https://github.com/NuxsGit/RAZKA/releases). Current open-world city baseline sits around **~50 FPS on the Xbox Series X profile**, with AMD-specific engineering focused on reaching **90 FPS native in the city on Series X (1080p, Frame Generation OFF) on an AMD Radeon RX 9060 XT 16 GB (RDNA 4)**.
 
 **RAZKA** (by **NuxsDev**) is an AMD Radeon-focused fork of **VODKA** (originally created by **skuza**, a standalone Windows x64 fork of `larp`), an Xbox Series compatibility layer that runs a title from a copy you supply.
 
